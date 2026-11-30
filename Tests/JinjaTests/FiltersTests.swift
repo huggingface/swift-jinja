@@ -1735,10 +1735,14 @@ struct FiltersTests {
         }
     }
 
-    @Test("striptags filter with non-string")
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test("striptags filter converts a non-string to a string")
     func striptagsFilterNonString() throws {
-        let result = try Filters.striptags([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        let template = try Template(
+            "{{ (0|striptags).split() }}|{{ 42|striptags }}|{{ none|striptags }}|{{ 1.5|striptags }}"
+                + "|{{ true|striptags }}|{{ [1, '<b>']|striptags }}|{{ missing|striptags }}"
+        )
+        #expect(try template.render([:]) == "['0']|42|None|1.5|True|[1, '']|")
     }
 
     @Test("format filter with %s specifiers")

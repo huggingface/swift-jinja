@@ -735,9 +735,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard case let .string(str) = args.first else {
-            return .string("")
-        }
+        guard let value = args.first else { return .string("") }
 
         _ = try resolveCallArguments(
             args: Array(args.dropFirst()),
@@ -745,6 +743,10 @@ public enum Filters {
             parameters: [],
             defaults: [:]
         )
+
+        // Like Jinja2, convert the value to a string first,
+        // so `0|striptags` is "0" and a list's tags are stripped from its repr.
+        let str = value.description
 
         // MarkupSafe's `Markup.striptags`: remove comments and tags,
         // stopping at the first one that isn't closed,
