@@ -180,6 +180,24 @@ class FixedDifferenceTests(unittest.TestCase):
             with self.subTest(template=template):
                 self.assertIsNone(self.label(template, jinja, swift))
 
+    def test_name_set_after_a_block_that_reads_it_is_labeled(self):
+        context = {"f1": 0.5}
+        self.assertEqual(self.label("{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f1 = '' %}",
+                                    "", "0.5", context), "late-set-scope")
+        self.assertEqual(self.label("{% macro m() %}{{ f1 }}{% endmacro %}{{ m() }}{% set f1 = 1 %}",
+                                    "", "0.5", context), "late-set-scope")
+
+    def test_other_set_scope_differences_are_unlabeled(self):
+        context = {"f1": 0.5}
+        for template in [
+            "{% set f1 = 2 %}{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f1 = 1 %}",
+            "{% if true %}{{ f1 }}{% endif %}{% set f1 = '' %}",
+            "{% for x1 in 'a' %}{{ ns.f1 }}{{ 'f1' }}{% endfor %}{% set f1 = '' %}",
+            "{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f2 = '' %}",
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, "", "0.5", context))
+
     def test_non_namespace_assignment_remains_labeled(self):
         case = {"template": "{% set x = {} %}{% set x.a = 1 %}{{ x.a }}",
                 "context": {}, "mode": "default", "options": {}}

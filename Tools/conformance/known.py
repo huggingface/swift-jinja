@@ -497,3 +497,15 @@ def _(case, jr, sr, cls):
             return True
     return False
 
+
+@rule("late-set-scope", "a name read in a for loop or macro and first set after the block is undefined in Jinja2's block; swift-jinja reads the context value", "new (minor)")
+def _(case, jr, sr, cls):
+    template = T(case)
+    first_set = {}
+    for m in re.finditer(r"\{%-?\s*set\s+(\w+)\s*(?:=|-?%\})", template):
+        first_set.setdefault(m[1], m.start())
+    for block in re.finditer(r"\{%-?\s*(for|macro)\b.*?%\}(.*?)\{%-?\s*end\1\s*-?%\}", template, re.S):
+        for name, position in first_set.items():
+            if block.end() <= position and re.search(rf"(?<![\w.]){name}\b", re.sub(STR, "S", block[2])):
+                return True
+    return False
