@@ -329,6 +329,19 @@ struct InterpreterTests {
         #expect(result == "empty")
     }
 
+    /// Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "Assignments in a for loop's else block stay local to the loop",
+        arguments: [
+            ("{% for k1, v2 in '' %}{% else %}{% set v3 = 0 %}{{ v3 }}{% endfor %}|{{ v3 }}", "0|"),
+            ("{% set v3 = 1 %}{% for x in [] %}{% else %}{% set v3 = 0 %}{{ v3 }}{% endfor %}|{{ v3 }}", "0|1"),
+            ("{% set ns = namespace(a=1) %}{% for x in [] %}{% else %}{% set ns.a = 2 %}{% endfor %}{{ ns.a }}", "2"),
+        ]
+    )
+    func forLoopElseScope(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
     /// Jinja2 runs the `else` block unless an iteration reaches the end of the body.
     /// Expected strings were rendered with jinja2 3.1.6.
     @Test(

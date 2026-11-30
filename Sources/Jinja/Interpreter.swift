@@ -521,8 +521,10 @@ enum Interpreter {
             }
 
             if !completedIteration {
+                // Like Jinja2, assignments in the `else` block stay local to the loop.
+                let elseEnv = Environment(parent: env)
                 for node in elseBody {
-                    try interpretNode(node, env: env, into: &buffer)
+                    try interpretNode(node, env: elseEnv, into: &buffer)
                 }
             }
 
