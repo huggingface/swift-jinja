@@ -480,3 +480,20 @@ def _(case, jr, sr, cls):
 def _(case, jr, sr, cls):
     return re.search(r"\{%-?\s*for\b(?:(?!\{%-?\s*endfor).)*?\{%-?\s*set\s+(\w+)\s*=(?:(?!%\}).)*\b\1\b", T(case), re.S) is not None
 
+
+GLOBAL_FUNCTIONS = r"range|lipsum|dict|cycler|joiner|namespace|raise_exception|strftime_now"
+
+
+@rule("callable-str", "a global function used as a value converts to [Function]; Jinja2 converts it to its Python repr, which can include an address", "accepted artifact")
+def _(case, jr, sr, cls):
+    template = re.sub(STR, "S", T(case))
+    if cls != "a":
+        return False
+    for m in re.finditer(rf"(?<![\w.|])({GLOBAL_FUNCTIONS})\b(?!\s*[(=])", template):
+        # Skip a name that the template binds, such as a loop variable or a macro argument.
+        name = m[1]
+        if not re.search(rf"\{{%-?\s*(?:(?:set|for)\s+(?:[\w\s,]*[\s,])?{name}\s*(?:,|=|in\b|-?%\}})"
+                         rf"|macro\s+\w+\s*\([^)]*(?<![\w.]){name}\b)", template):
+            return True
+    return False
+

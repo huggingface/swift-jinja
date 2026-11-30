@@ -158,6 +158,28 @@ class FixedDifferenceTests(unittest.TestCase):
             with self.subTest(template=template):
                 self.assertIsNone(self.label(template, jinja, swift))
 
+    def test_global_function_strings_are_labeled(self):
+        for template, jinja, swift in [
+            ("{% set v3 = range %}{{ v3|string|count }}", "36", "10"),
+            ("{% set blk2 %}{{ range }}{% endset %}{{ blk2.lstrip().replace('', 'a') }}",
+             "a<afauanacataiaoana asaaafaea_araaanagaea aaata a0axa1a0a3a8abaca5a4a0a>a",
+             "a[aFauanacataiaoana]a"),
+            ("{{ (namespace ~ 'x')|length }}", "39", "11"),
+        ]:
+            with self.subTest(template=template):
+                self.assertEqual(self.label(template, jinja, swift), "callable-str")
+
+    def test_called_global_functions_are_unlabeled(self):
+        for template, jinja, swift in [
+            ("{{ range(3)|list }}", "[0, 1, 2]", "[0, 1]"),
+            ("{{ namespace(a=1).a }}", "1", "2"),
+            ("{{ 'range'|length }}{{ x.range }}", "5a", "5b"),
+            ("{% for range in [1] %}{{ range }}{% endfor %}", "1", "2"),
+            ("{% macro m(dict) %}{{ dict }}{% endmacro %}{{ m(1) }}", "1", "2"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, jinja, swift))
+
     def test_non_namespace_assignment_remains_labeled(self):
         case = {"template": "{% set x = {} %}{% set x.a = 1 %}{{ x.a }}",
                 "context": {}, "mode": "default", "options": {}}
