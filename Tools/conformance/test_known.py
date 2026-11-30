@@ -139,6 +139,25 @@ class FixedDifferenceTests(unittest.TestCase):
                                      'JinjaError: runtime("Index out of range")',
                                      context={"s": "a\nb"}, cls="b"))
 
+    def test_namespace_order_is_labeled(self):
+        self.assertEqual(self.label("{% set ns1 = namespace(n=n1, found=false) %}{{ ns1 }}{{ l1 }}",
+                                    "<Namespace {'n': 2, 'found': False}>[]",
+                                    "<Namespace {'found': False, 'n': 2}>[]", {"n1": 2, "l1": []}),
+                         "namespace-order")
+        self.assertEqual(self.label("{{ [namespace(b={'y': 1}, a=2)] }}",
+                                    "[<Namespace {'b': {'y': 1}, 'a': 2}>]",
+                                    "[<Namespace {'a': 2, 'b': {'y': 1}}>]"),
+                         "namespace-order")
+
+    def test_other_namespace_differences_are_unlabeled(self):
+        for template, jinja, swift in [
+            ("{{ namespace(b=2, a=3) }}", "<Namespace {'b': 2, 'a': 3}>", "<Namespace {'a': 3, 'b': 1}>"),
+            ("{{ namespace({'z': 1}, a=3) }}", "<Namespace {'z': 1, 'a': 3}>", "<Namespace {'a': 3}>"),
+            ("{{ namespace(a=1) }}{{ x }}", "<Namespace {'a': 1}>ab", "<Namespace {'a': 1}>ba"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, jinja, swift))
+
     def test_non_namespace_assignment_remains_labeled(self):
         case = {"template": "{% set x = {} %}{% set x.a = 1 %}{{ x.a }}",
                 "context": {}, "mode": "default", "options": {}}

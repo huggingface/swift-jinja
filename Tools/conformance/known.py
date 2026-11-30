@@ -45,7 +45,7 @@ PRECISE = {
     "crash", "timeout", "plus-ws", "concat-nonstr", "bool-arith", "float-mod", "bigint",
     "format-spec", "lenient-undefined", "lenient-str-plus", "ns-attr", "loopctl-outside", "condexpr-in-tag",
     "filter-on-undefined", "slice-nonseq", "chained-condexpr", "lenient-filter-types",
-    "lenient-other", "markup-repr", "callable-repr", "tuple-subscript",
+    "lenient-other", "markup-repr", "callable-repr", "tuple-subscript", "namespace-order",
 }
 
 
@@ -119,6 +119,25 @@ def SO(sr):
 @rule("callable-repr", "printing a function, class, or bound method (Python shows <class ...>/<bound method ...>)", "accepted artifact")
 def _(case, jr, sr, cls):
     return cls == "a" and re.search(r"<(class|bound method|built-in|function|generator)\b", JO(jr) or "") is not None
+
+
+def _namespace_items_sorted(text):
+    """Text with the characters inside each `<Namespace {...}>` sorted."""
+    out, i = [], 0
+    while (start := text.find("<Namespace {", i)) >= 0:
+        j, depth = start + len("<Namespace {"), 1
+        while j < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[j], 0)
+            j += 1
+        out += [text[i:start], "<Namespace {", "".join(sorted(text[start + 12:j - 1])), "}"]
+        i = j
+    return "".join(out) + text[i:]
+
+
+@rule("namespace-order", "a namespace keeps its keyword arguments sorted by name; Jinja2 keeps them in call order", "new (minor)")
+def _(case, jr, sr, cls):
+    j, s = JO(jr) or "", SO(sr) or ""
+    return cls == "a" and "<Namespace {" in j and _namespace_items_sorted(j) == _namespace_items_sorted(s)
 
 
 @rule("markup-repr", "repr of Markup strings inside lists and dicts (Markup('...'))", "accepted artifact")
@@ -460,3 +479,4 @@ def _(case, jr, sr, cls):
 @rule("loop-set-scope", "a `set` in a loop body keeps its value in the next iteration; Jinja2 starts each iteration with the outer value", "harness:loop-other")
 def _(case, jr, sr, cls):
     return re.search(r"\{%-?\s*for\b(?:(?!\{%-?\s*endfor).)*?\{%-?\s*set\s+(\w+)\s*=(?:(?!%\}).)*\b\1\b", T(case), re.S) is not None
+
