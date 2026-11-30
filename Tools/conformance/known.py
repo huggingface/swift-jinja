@@ -13,6 +13,7 @@ reproducers of one cause group together.
 
 from __future__ import annotations
 
+import html
 import json
 import re
 
@@ -125,9 +126,14 @@ def _(case, jr, sr, cls):
     return cls == "a" and "Markup(" in (JO(jr) or "")
 
 
-@rule("iterator-subscript", "subscripting the iterator that |items returns gives Undefined in Jinja2", "accepted artifact")
+GENERATOR_SUBSCRIPT = r"\|(?:items|slice\([^()]*\)|batch\([^()]*\))\)\["
+
+
+@rule("iterator-subscript", "subscripting the generator that |items, |slice, or |batch returns gives Undefined in Jinja2; in an if or elif condition, swift-jinja takes a branch that Jinja2 skips", "accepted artifact")
 def _(case, jr, sr, cls):
-    return cls == "a" and re.search(r"\|items\)\[", T(case)) is not None
+    if cls == "a":
+        return re.search(GENERATOR_SUBSCRIPT, T(case)) is not None
+    return cls == "b" and re.search(r"\{%-?\s*(?:el)?if\b[^%]*" + GENERATOR_SUBSCRIPT, T(case)) is not None
 
 
 @rule("newline-norm", "\\r and \\r\\n in template text are not normalized to \\n; lstrip_blocks rewrites \\r\\n, U+2028, U+2029, U+0085, \\v, \\f to \\n", "harness:ws-preprocess (CRLF cases); new for lone \\r and Unicode line separators")
@@ -171,16 +177,30 @@ def _(case, jr, sr, cls):
     return "support the format spec" in SE(sr) or "conversion" in SE(sr) and ".format(" in T(case)
 
 
-@rule("tuple-repr", "tuples, dict.items(), range() print as lists", "harness:py-str")
+@rule("tuple-repr", "tuples, dict.items(), range() print as lists; a one-element tuple's string is one character shorter, which changes its |count or |length", "harness:py-str")
 def _(case, jr, sr, cls):
     if cls != "a":
         return False
+    if _tuple_string_length(case, jr, sr):
+        return True
     j = _j(jr)
     j2 = re.sub(r"dict_(items|keys|values)\((.*)\)", r"\2", j)
     j2 = re.sub(r"range\((-?\d+), (-?\d+)(?:, (-?\d+))?\)",
                 lambda m: str(list(range(int(m.group(1)), int(m.group(2)), int(m.group(3) or 1)))), j2)
     j2 = j2.replace(",)", ")").replace("(", "[").replace(")", "]")
     return j2 == _s(sr).replace("(", "[").replace(")", "]") and j != _s(sr)
+
+
+def _tuple_string_length(case, jr, sr):
+    """`(x,)` prints as `[x]`, one character shorter, so a count of the string is lower."""
+    j, s = (_j(jr) or "").strip(), (_s(sr) or "").strip()
+    if not (re.fullmatch(r"\d+", j) and re.fullmatch(r"\d+", s)):
+        return False
+    template = re.sub(STR, "S", T(case))
+    singles = len(re.findall(r",\s*\)", template))
+    return (singles > 0 and re.search(r"~|\|string\b", template) is not None
+            and re.search(r"\|(count|length)\b", template) is not None
+            and 1 <= int(j) - int(s) <= singles)
 
 
 @rule("lenient-undefined", "swift-jinja renders where Jinja2 raises UndefinedError (attribute/item of undefined, missing index)", "harness:strict-undefined")
@@ -322,7 +342,29 @@ def _(case, jr, sr, cls):
 @rule("markup-concat", "escape (and tojson in the default environment) return Markup, and Markup + str escapes the str", "accepted artifact")
 def _(case, jr, sr, cls):
     pat = r"\|(tojson|e|escape|forceescape|safe)\b" if case["mode"] == "default" else r"\|(e|escape|forceescape|safe)\b"
-    return cls == "a" and re.search(pat, T(case)) is not None and re.search(r"&(lt|gt|amp|#39|#34|quot);", JO(jr) or "") is not None and re.search(r"&(lt|gt|amp|#39|#34|quot);", SO(sr) or "") is None
+    if cls != "a" or re.search(pat, T(case)) is None:
+        return False
+    if re.search(ENTITY, JO(jr) or "") is not None and re.search(ENTITY, SO(sr) or "") is None:
+        return True
+    # With `+` on a Markup value, Jinja2 escapes the other operand,
+    # so the outputs differ only in escaping, even when both have entities.
+    return _has_plus(case) and JO(jr) != SO(sr) and _unescape(JO(jr)) == _unescape(SO(sr))
+
+
+ENTITY = r"&(lt|gt|amp|#39|#34|quot);"
+
+
+def _has_plus(case):
+    tags = re.findall(r"\{\{.*?\}\}|\{%.*?%\}", T(case), flags=re.S)
+    return any("+" in re.sub(STR, "", tag) for tag in tags)
+
+
+def _unescape(text):
+    while True:
+        unescaped = html.unescape(text)
+        if unescaped == text:
+            return text
+        text = unescaped
 
 
 @rule("list-compare", "lists (and dicts) cannot be compared, so sort fails on lists of pairs", "harness:operators")
@@ -410,11 +452,6 @@ def _(case, jr, sr, cls):
 # Causes that the fuzzer found at the batch for 3.0.0 (#95, #96, #97, #98).
 # Each predates the batch.  Most change a value in a condition,
 # so swift-jinja takes another branch and fails in it (class "b").
-@rule("undefined-iterable", "a missing attribute or item is not `iterable`; Jinja2's Undefined is iterable", "new (minor)")
-def _(case, jr, sr, cls):
-    return cls in ("a", "b", "c") and re.search(r"(?:\.\w+|\])\s+is\s+(?:not\s+)?iterable\b", T(case)) is not None
-
-
 @rule("tuple-subscript", "a subscript with a tuple key (`x[a, b]`) fails to parse", "new (minor)")
 def _(case, jr, sr, cls):
     return cls == "b" and re.search(r"Expected \\?'\]\\?' after index\. Got \\?',\\?' \(comma\)", SE(sr)) is not None
