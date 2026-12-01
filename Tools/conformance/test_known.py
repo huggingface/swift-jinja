@@ -44,6 +44,12 @@ class FixedDifferenceTests(unittest.TestCase):
         self.assertIsNone(self.label("{{ 2 in ['a', 2] }}", "True",
                                     'JinjaError: runtime("Cannot compare values of different types (a and 2)")', cls="b"))
 
+    def test_loop_body_assignment_scope_is_fixed(self):
+        self.assertIsNone(self.label("{% for i in [1, 2] %}{% set x = x ~ i %}{{ x }}{% endfor %}",
+                                     "a1a2", "a1a12", {"x": "a"}))
+        self.assertIsNone(self.label("{% for m5 in messages %}{{ f1 }}{% set f1 = 1 %}{% endfor %}",
+                                     "", "1", {"messages": [{}, {}]}))
+
     def test_undefined_membership_operator_is_fixed(self):
         error = 'JinjaError: runtime("Cannot compare values of different types (1 and )")'
         self.assertIsNone(self.label("{{ missing in [1] }}", "False", error, cls="b"))

@@ -476,11 +476,6 @@ def _(case, jr, sr, cls):
     return cls == "b" and re.search(r"Expected \\?'\]\\?' after index\. Got \\?',\\?' \(comma\)", SE(sr)) is not None
 
 
-@rule("loop-set-scope", "a `set` in a loop body keeps its value in the next iteration; Jinja2 starts each iteration with the outer value", "harness:loop-other")
-def _(case, jr, sr, cls):
-    return re.search(r"\{%-?\s*for\b(?:(?!\{%-?\s*endfor).)*?\{%-?\s*set\s+(\w+)\s*=(?:(?!%\}).)*\b\1\b", T(case), re.S) is not None
-
-
 GLOBAL_FUNCTIONS = r"range|lipsum|dict|cycler|joiner|namespace|raise_exception|strftime_now"
 
 

@@ -482,7 +482,6 @@ enum Interpreter {
                 }
             }
 
-            let childEnv = Environment(parent: env)
             var index = 0
             var previtem = Value.undefined
             // Like Jinja2, the `else` block runs unless an iteration reaches the end of the body,
@@ -494,6 +493,9 @@ enum Interpreter {
                     if !(try evaluateExpression(test, env: testEnv).isTruthy) { continue }
                 }
 
+                // Like Jinja2, each iteration starts with the outer values,
+                // so an assignment in the body doesn't carry into the next iteration.
+                let childEnv = Environment(parent: env)
                 try bindLoopVariables(loopVar, to: item, in: childEnv)
                 childEnv["loop"] = makeLoopObject(
                     index: index,

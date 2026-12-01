@@ -342,6 +342,24 @@ struct InterpreterTests {
         #expect(try Template(template).render([:]) == expected)
     }
 
+    /// Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "Assignments in a for loop body don't carry into the next iteration",
+        arguments: [
+            (
+                "{% for i in [1, 2, 3] %}{{ x }}{% set x = i %}{{ x }}{% endfor %}|{{ x }}",
+                ["x": Value.int(9)], "919293|9"
+            ),
+            ("{% for i in [1, 2] %}{% set x = x ~ i %}{{ x }}{% endfor %}", ["x": .string("a")], "a1a2"),
+            ("{% for i in [1, 2] %}{{ x }}{% if true %}{% set x = i %}{% endif %}{% endfor %}", [:], ""),
+            ("{% for i in [1, 2] %}{{ x }}{% set x = i %}{% else %}e{% endfor %}", ["x": .int(0)], "00"),
+            ("{% for m in [1, 2] %}{% if d %}<{% endif %}{% set d = '' %}{% endfor %}", ["d": .boolean(true)], "<<"),
+        ]
+    )
+    func forLoopBodyScope(template: String, context: [String: Value], expected: String) throws {
+        #expect(try Template(template).render(context) == expected)
+    }
+
     /// Jinja2 runs the `else` block unless an iteration reaches the end of the body.
     /// Expected strings were rendered with jinja2 3.1.6.
     @Test(
