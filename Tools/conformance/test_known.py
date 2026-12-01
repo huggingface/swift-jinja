@@ -130,6 +130,26 @@ class FixedDifferenceTests(unittest.TestCase):
         self.assertEqual(self.label("{{ (s1 ~ (n2,))|count }}", "9", "8", context), "tuple-repr")
         self.assertEqual(self.label("{{ ((1,)|string ~ (2,)|string)|length }}", "8", "6"), "tuple-repr")
 
+    def test_range_values_are_labeled(self):
+        for template, jinja, swift in [
+            ("{{ range(-2)|string|upper }}x", "RANGE(0, -2)x", "[]x"),
+            ("{{ range(3)|string|title }}", "Range(0, 3)", "[0, 1, 2]"),
+            ("{% set l1 = d1|dictsort|sort %}{{ l1 != range(-2) }}", "True", "False"),
+            ("{{ range(2) == [0, 1] }}", "False", "True"),
+        ]:
+            with self.subTest(template=template):
+                self.assertEqual(self.label(template, jinja, swift, {"d1": {}}), "tuple-repr")
+
+    def test_other_range_differences_are_unlabeled(self):
+        for template, jinja, swift in [
+            ("{{ range(3)|join }}", "012", "01"),
+            ("{{ x == y }}{{ range(2)|list }}", "True[0, 1]", "False[0, 1]"),
+            ("{{ 'range(0, 3)'|upper }}", "RANGE(0, 3)", "x"),
+            ("{{ x.range(1) == 1 }}", "True", "False"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, jinja, swift))
+
     def test_other_counted_differences_are_unlabeled(self):
         context = {"s1": "True", "n2": 10}
         self.assertIsNone(self.label("{{ (s1 ~ (n2,))|count }}", "9", "7", context))

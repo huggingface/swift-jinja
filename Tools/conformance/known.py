@@ -196,11 +196,11 @@ def _(case, jr, sr, cls):
     return "support the format spec" in SE(sr) or "conversion" in SE(sr) and ".format(" in T(case)
 
 
-@rule("tuple-repr", "tuples, dict.items(), range() print as lists; a one-element tuple's string is one character shorter, which changes its |count or |length", "harness:py-str")
+@rule("tuple-repr", "tuples, dict.items(), range() print as lists; a one-element tuple's string is one character shorter, which changes its |count or |length; range() equals a list", "harness:py-str")
 def _(case, jr, sr, cls):
     if cls != "a":
         return False
-    if _tuple_string_length(case, jr, sr):
+    if _tuple_string_length(case, jr, sr) or _range_value(case, jr, sr):
         return True
     j = _j(jr)
     j2 = re.sub(r"dict_(items|keys|values)\((.*)\)", r"\2", j)
@@ -208,6 +208,18 @@ def _(case, jr, sr, cls):
                 lambda m: str(list(range(int(m.group(1)), int(m.group(2)), int(m.group(3) or 1)))), j2)
     j2 = j2.replace(",)", ")").replace("(", "[").replace(")", "]")
     return j2 == _s(sr).replace("(", "[").replace(")", "]") and j != _s(sr)
+
+
+def _range_value(case, jr, sr):
+    """range() returns a list, so it prints as a list, also after a case filter such as upper,
+    and it equals a list in a comparison where Jinja2's range object doesn't."""
+    template = re.sub(STR, "S", T(case))
+    if re.search(r"(?<![\w.])range\(", template) is None:
+        return False
+    if (re.search(r"range\(-?\d+, -?\d+(?:, -?\d+)?\)", JO(jr) or "", re.I) is not None
+            and re.search(r"range\(", SO(sr) or "", re.I) is None):
+        return True
+    return re.search(r"[!=]=\s*range\(|(?<![\w.])range\([^()]*\)\s*[!=]=", template) is not None
 
 
 def _tuple_string_length(case, jr, sr):
