@@ -45,7 +45,7 @@ PRECISE = {
     "crash", "timeout", "plus-ws", "concat-nonstr", "bool-arith", "float-mod", "bigint",
     "format-spec", "lenient-undefined", "lenient-str-plus", "ns-attr", "loopctl-outside", "condexpr-in-tag",
     "filter-on-undefined", "slice-nonseq", "chained-condexpr", "lenient-filter-types",
-    "lenient-other", "markup-repr", "callable-repr", "tuple-subscript", "namespace-order",
+    "lenient-other", "markup-repr", "callable-repr", "tuple-subscript", "namespace-order", "loop-repr",
 }
 
 
@@ -119,6 +119,11 @@ def SO(sr):
 @rule("callable-repr", "printing a function, class, or bound method (Python shows <class ...>/<bound method ...>)", "accepted artifact")
 def _(case, jr, sr, cls):
     return cls == "a" and re.search(r"<(class|bound method|built-in|function|generator)\b", JO(jr) or "") is not None
+
+
+@rule("loop-repr", "printing `loop` (Jinja2 shows <LoopContext 1/2>; swift-jinja shows a dict of the loop attributes)", "accepted artifact")
+def _(case, jr, sr, cls):
+    return cls == "a" and re.search(r"<LoopContext \d+/\d+>", JO(jr) or "") is not None
 
 
 def _namespace_items_sorted(text):

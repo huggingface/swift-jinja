@@ -150,6 +150,11 @@ class FixedDifferenceTests(unittest.TestCase):
             with self.subTest(template=template):
                 self.assertIsNone(self.label(template, jinja, swift))
 
+    def test_printed_loop_is_labeled(self):
+        self.assertEqual(self.label("{% for ch2 in 'a' %}{{ loop }}{% endfor %}", "<LoopContext 1/1>",
+                                    "{'index': 1, 'index0': 0, 'first': True}"), "loop-repr")
+        self.assertIsNone(self.label("{% for ch2 in 'ab' %}{{ loop.index }}{% endfor %}", "12", "11"))
+
     def test_other_counted_differences_are_unlabeled(self):
         context = {"s1": "True", "n2": 10}
         self.assertIsNone(self.label("{{ (s1 ~ (n2,))|count }}", "9", "7", context))
