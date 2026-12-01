@@ -377,17 +377,29 @@ def _(case, jr, sr, cls):
 
 @rule("markup-concat", "escape (and tojson in the default environment) return Markup, and Markup + str escapes the str", "accepted artifact")
 def _(case, jr, sr, cls):
-    pat = r"\|(tojson|e|escape|forceescape|safe)\b" if case["mode"] == "default" else r"\|(e|escape|forceescape|safe)\b"
-    if cls != "a" or re.search(pat, T(case)) is None:
+    filters = "tojson|e|escape|forceescape|safe" if case["mode"] == "default" else "e|escape|forceescape|safe"
+    if cls != "a" or re.search(rf"\|({filters})\b", T(case)) is None:
         return False
     if re.search(ENTITY, JO(jr) or "") is not None and re.search(ENTITY, SO(sr) or "") is None:
         return True
     # With `+` on a Markup value, Jinja2 escapes the other operand,
     # so the outputs differ only in escaping, even when both have entities.
-    return _has_plus(case) and JO(jr) != SO(sr) and _unescape(JO(jr)) == _unescape(SO(sr))
+    if _has_plus(case) and JO(jr) != SO(sr) and _unescape(JO(jr)) == _unescape(SO(sr)):
+        return True
+    return _markup_sum_hidden(case, filters)
 
 
 ENTITY = r"&(lt|gt|amp|#39|#34|quot);"
+
+
+def _markup_sum_hidden(case, filters):
+    """Whether a template iterates, measures, or subscripts a Markup sum,
+    so that the output shows the escaped operand only as extra items or length."""
+    template = re.sub(STR, "S", T(case))
+    plus = rf"\|(?:{filters})\b(?:\([^()]*\))?\s*\+|\+\s*[\w.]+(?:\([^()]*\))?\|(?:{filters})\b"
+    iterables = [m[1] for m in re.finditer(r"\{%-?\s*for\b.*?\bin\b(.*?)-?%\}", template, re.S)]
+    groups = [m[0] for m in re.finditer(r"\((?:[^()]|\([^()]*\))*\)\s*(?=\|(?:length|count|list)\b|\[)", template)]
+    return any(re.search(plus, text) is not None for text in iterables + groups)
 
 
 def _has_plus(case):
@@ -396,6 +408,8 @@ def _has_plus(case):
 
 
 def _unescape(text):
+    # A case filter such as title changes `&lt;` to `&Lt;`, which html.unescape reads as another entity.
+    text = re.sub(ENTITY, lambda m: m[0].lower(), text, flags=re.I)
     while True:
         unescaped = html.unescape(text)
         if unescaped == text:

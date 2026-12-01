@@ -110,9 +110,20 @@ class FixedDifferenceTests(unittest.TestCase):
             ('{% set y = "b"|e %}{{ "<" + y }}', "&lt;b", "<b"),
             ('{{ "<"|safe + "<" }}', "<&lt;", "<<"),
             ('{{ "&lt;"|safe + "&lt;" }}', "&lt;&amp;lt;", "&lt;&lt;"),
+            ("{{ ('<'|e + '</s>').title() }}", "&Lt;&Lt;/S&Gt;", "&Lt;</S>"),
+            ("{% for c in (''|tojson + '<') %}{{ c }},{% endfor %}", '",",&,l,t,;,', '",",<,'),
+            ("{% for c in tools|tojson + s.rstrip('ab') %}a{% endfor %}", "aaaaa", "aaa"),
+            ("{{ ('<'|e + '<')|length }}", "8", "5"),
+            ("{{ ('x' + y|e)[2] }}", "l", "x"),
         ]:
             with self.subTest(template=template):
                 self.assertTrue(self.matches("markup-concat", template, jinja, swift))
+
+    def test_tojson_sum_in_transformers_mode_is_unlabeled(self):
+        case = {"template": "{% for c in (''|tojson + '<') %}{{ c }},{% endfor %}",
+                "context": {}, "mode": "transformers", "options": {}}
+        self.assertIsNone(known.label(case, {"ok": True, "output": '",",&,l,t,;,'},
+                                      {"ok": True, "output": '",",<,'}, "a"))
 
     def test_other_escape_differences_are_unlabeled(self):
         for template, jinja, swift in [
@@ -120,6 +131,9 @@ class FixedDifferenceTests(unittest.TestCase):
             ("a + b {{ s|escape }}|{{ t }}", "a + b &lt;|&lt;", "a + b &lt;|<"),
             ('{{ "<"|e + "a" }}', "&lt;a", "&lt;b"),
             ('{{ "<" + "b" }}|{{ s }}', "<b|&lt;", "<b|<"),
+            ("{{ ('<'|e).title() }}", "&Lt;", "&LT;"),
+            ("{% for c in s|e %}{{ c }}{% endfor %}{{ a + b }}", "xx", "x"),
+            ("{{ (s|e)|length }}{{ a + b }}", "4", "1"),
         ]:
             with self.subTest(template=template):
                 self.assertFalse(self.matches("markup-concat", template, jinja, swift))
