@@ -192,6 +192,14 @@ class FixedDifferenceTests(unittest.TestCase):
                                     "", "0.5", context), "late-set-scope")
         self.assertEqual(self.label("{% macro m() %}{{ f1 }}{% endmacro %}{{ m() }}{% set f1 = 1 %}",
                                     "", "0.5", context), "late-set-scope")
+        for template in [
+            "{% filter lower %}{{ f1 }}{% endfilter %}{% set f1 = '' %}",
+            "{% generation %}{{ f1 }}{% endgeneration %}{% set f1 = '' %}",
+            "{% call m() %}{{ f1 }}{% endcall %}{% set f1 = '' %}",
+            "{% set b %}{{ f1 }}{% endset %}{{ b }}{% set f1 = '' %}",
+        ]:
+            with self.subTest(template=template):
+                self.assertEqual(self.label(template, "", "0.5", context), "late-set-scope")
 
     def test_other_set_scope_differences_are_unlabeled(self):
         context = {"f1": 0.5}
@@ -200,6 +208,9 @@ class FixedDifferenceTests(unittest.TestCase):
             "{% if true %}{{ f1 }}{% endif %}{% set f1 = '' %}",
             "{% for x1 in 'a' %}{{ ns.f1 }}{{ 'f1' }}{% endfor %}{% set f1 = '' %}",
             "{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f2 = '' %}",
+            "{% generation %}{{ f1 }}{% set f1 = '' %}{% endgeneration %}",
+            "{% set b = 1 %}{{ f1 }}{% set f1 %}x{% endset %}",
+            "{% set b = f1 %}{% set c %}x{% endset %}{% set f1 = '' %}",
         ]:
             with self.subTest(template=template):
                 self.assertIsNone(self.label(template, "", "0.5", context))
