@@ -650,9 +650,17 @@ public enum Filters {
 
         // Sorts as Python's `sorted(entries, key=..., reverse=reverse)` does,
         // which keeps equal entries in their original order in both directions.
+        // Lists compare element by element; two scalar keys use `<` directly,
+        // so two `none` keys throw, as they do in Python.
         func sorted(_ keyed: [(entry: Value, key: Value)]) throws -> Value {
             let ordered = try keyed.enumerated().sorted { a, b in
-                let comparison = try a.element.key.compare(to: b.element.key)
+                let (left, right) = (a.element.key, b.element.key)
+                let comparison =
+                    if case .array = left, case .array = right {
+                        try pythonOrder(left, right)
+                    } else {
+                        try left.compare(to: right)
+                    }
                 if comparison == 0 { return a.offset < b.offset }
                 return reverse ? comparison > 0 : comparison < 0
             }

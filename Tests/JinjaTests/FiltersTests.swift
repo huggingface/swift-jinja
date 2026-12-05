@@ -501,6 +501,13 @@ struct FiltersTests {
             ("{{ d|dictsort(true, 'value')|map('first')|join(',') }}", ["a": "b", "b": "A", "c": "C"], "b,c,a"),
             ("{{ d|dictsort(by='value', reverse=true)|map('first')|join(',') }}", ["a": 1, "b": 2, "c": 1], "b,a,c"),
             ("{{ d|dictsort(by='value')|map('first')|join(',') }}", ["a": true, "b": 0.5, "c": false], "c,b,a"),
+            ("{{ d|dictsort(by='value')|map('first')|join(',') }}", ["a": [2], "b": [1]], "b,a"),
+            ("{{ d|dictsort(by='value')|map('first')|join(',') }}", ["a": [1, 2], "b": [1]], "b,a"),
+            ("{{ d|dictsort(by='value')|map('first')|join(',') }}", ["a": [.null], "b": [.null]], "a,b"),
+            (
+                "{{ d|dictsort(by='value')|map('first')|join(',') }}",
+                ["a": 9_007_199_254_740_993, "b": 9_007_199_254_740_992.0], "b,a"
+            ),
         ] as [(String, Value, String)]
     )
     func dictsortByValue(template: String, dict: Value, expected: String) throws {
@@ -511,6 +518,8 @@ struct FiltersTests {
         "dictsort filter raises for unorderable values and an invalid by",
         arguments: [
             ("{{ d|dictsort(by='value') }}", ["a": "x", "b": 1]),
+            ("{{ d|dictsort(by='value') }}", ["a": .null, "b": .null]),
+            ("{{ d|dictsort(by='value') }}", ["a": [1], "b": 2]),
             ("{{ d|dictsort(by='other') }}", ["a": 1]),
             ("{{ d|dictsort(by=1) }}", ["a": 1]),
         ] as [(String, Value)]
