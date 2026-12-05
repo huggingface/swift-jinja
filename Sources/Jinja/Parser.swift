@@ -682,7 +682,7 @@ struct Parser: Sendable {
             advance()
             return .identifier(String(token.value))
         // Handle context-specific keywords that can be used as identifiers in expressions
-        case .if, .for, .in, .and, .or, .not, .is, .else, .set, .break, .continue:
+        case let kind where Token.Kind.allowedAsIdentifier.contains(kind):
             advance()
             return .identifier(String(token.value))
         case .multiply:
@@ -833,6 +833,9 @@ struct Parser: Sendable {
 extension Token.Kind {
     fileprivate static let allowedAsIdentifier: Set<Token.Kind> = [
         .identifier, .if, .for, .in, .and, .or, .not, .is, .else, .set, .break, .continue,
+        // Jinja2 reserves no block tag name: `{% for call in calls %}` is valid.
+        .elif, .endif, .endfor, .endset, .macro, .endmacro, .call, .endcall, .filter,
+        .endfilter, .generation, .endgeneration,
     ]
 
     fileprivate static let primaryExpressionStarters: Set<Token.Kind> = [

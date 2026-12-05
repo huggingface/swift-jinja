@@ -12,6 +12,15 @@ struct TemplateTests {
         #expect(result == "True|True|done")
     }
 
+    @Test("Block tag names are variable names")
+    func blockTagNamesAsVariables() throws {
+        // Qwen4's chat template loops over tool calls as `call`.
+        let result = try Template(
+            "{% for call in calls %}{% if call is mapping and call.get('id') %}{{ call.id }}{% endif %}{% endfor %}|{% set filter = 1 %}{{ filter + 1 }}|{{ {'macro': 2}.macro }}"
+        ).render(["calls": [["id": "a"], "x", ["id": "b"]]])
+        #expect(result == "ab|2|2")
+    }
+
     @Test("The reject filter treats true as odd")
     func rejectOddBoolean() throws {
         let result = try Template(
