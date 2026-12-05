@@ -611,23 +611,25 @@ enum Interpreter {
             }
 
         case let .filter(filterExpr, body):
-            // Like Jinja2, assignments in the block body stay local to the block.
+            // Like Jinja2, assignments in the block body stay local to the block,
+            // and the filter's arguments see them.
+            let blockEnv = Environment(parent: env)
             var bodyBuffer = ""
-            try interpret(body, env: Environment(parent: env), into: &bodyBuffer)
+            try interpret(body, env: blockEnv, into: &bodyBuffer)
             let renderedBody = bodyBuffer
 
             if case let .filter(_, name, args, _) = filterExpr {
                 var filterArgs = [Value.string(renderedBody)]
-                filterArgs.append(contentsOf: try args.map { try evaluateExpression($0, env: env) })
+                filterArgs.append(contentsOf: try args.map { try evaluateExpression($0, env: blockEnv) })
                 // TODO: Handle kwargs in filters if necessary
-                let filteredValue = try evaluateFilter(name, filterArgs, kwargs: [:], env: env)
+                let filteredValue = try evaluateFilter(name, filterArgs, kwargs: [:], env: blockEnv)
                 buffer.append(filteredValue.description)
             } else if case let .identifier(name) = filterExpr {
                 let filteredValue = try evaluateFilter(
                     name,
                     [.string(renderedBody)],
                     kwargs: [:],
-                    env: env
+                    env: blockEnv
                 )
                 buffer.append(filteredValue.description)
             } else {

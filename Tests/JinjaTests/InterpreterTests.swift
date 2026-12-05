@@ -394,6 +394,7 @@ struct InterpreterTests {
                 "False 4"
             ),
             ("{% set v = 5 %}{% filter upper %}{{ v }}{% set v = 6 %}{{ v }}{% endfilter %}{{ v }}", "565"),
+            ("{% set x = 'A' %}{% filter upper|replace(x, 'C') %}B{% set x = 'B' %}{% endfilter %}{{ x }}", "CA"),
         ]
     )
     func blockBodyAssignmentsStayLocal(template: String, expected: String) throws {
