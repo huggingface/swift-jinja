@@ -1354,7 +1354,7 @@ struct FiltersTests {
         arguments: [
             ("{{ l|sort(attribute='') }}", [3, 1, 2], "[3, 1, 2]"),
             ("{{ l|sort(attribute='') }}", [[:], nil], "[{}, None]"),
-            ("{% for x in l|sort(attribute='') %}{% endfor %}", [[], 1], ""),
+            ("{% for x in l|sort(attribute='') %}{{ x }},{% endfor %}", [[], 1], "[],1,"),
             (
                 "{{ l|sort(attribute='a.b')|map(attribute='i')|join }}",
                 [["a": ["b": 2], "i": 1], ["a": ["b": 1], "i": 2]], "21"
@@ -1399,7 +1399,6 @@ struct FiltersTests {
     @Test(
         "sort filter raises when Jinja2 can't order the keys",
         arguments: [
-            ("{{ l|sort(attribute='x.y') }}", [["i": 1], ["i": 2]]),
             ("{{ l|sort(attribute='x') }}", [["i": 1], ["x": 2]]),
             ("{{ l|sort }}", [["a": 1], [:]]),
             // Python's `str.isdigit()` accepts `²`, but `int()` rejects it.
@@ -1410,6 +1409,20 @@ struct FiltersTests {
         #expect(throws: JinjaError.self) {
             try Template(template).render(["l": items])
         }
+    }
+
+    // Jinja2 computes the key of every item, even when there is nothing to compare,
+    // so a single item with a missing intermediate attribute raises UndefinedError.
+    @Test("sort filter raises when a path reads an attribute of an undefined value")
+    func sortUndefinedIntermediateAttribute() throws {
+        let error = #expect(throws: JinjaError.self) {
+            try Template("{{ l|sort(attribute='x.y') }}").render(["l": [["i": 1]]])
+        }
+        guard case .runtime(let message)? = error else {
+            Issue.record("Expected a runtime error, got \(String(describing: error))")
+            return
+        }
+        #expect(message == "Cannot read y of an undefined value")
     }
 
     @Test("groupby filter with non-array")
