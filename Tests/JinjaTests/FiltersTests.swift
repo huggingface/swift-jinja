@@ -378,6 +378,21 @@ struct FiltersTests {
         #expect(try Template(template).render(context) == expected)
     }
 
+    // Expected strings were rendered with jinja2 3.1.6,
+    // which looks up an integer attribute as a subscript.
+    @Test(
+        "map and join look up an integer attribute as a subscript",
+        arguments: [
+            ("{{ ['za', 'ab']|map(attribute=0)|join(',') }}", "z,a"),
+            ("{{ [['a', 'b'], ['c']]|map(attribute=-1)|join(',') }}", "b,c"),
+            ("{{ [{'1': 'b'}, {1: 'c'}]|map(attribute=1)|join(',') }}", ",c"),
+            ("{{ ['za', 'ab']|join(',', attribute=-1) }}", "a,b"),
+        ]
+    )
+    func integerAttributeSubscript(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
     @Test("map filter with integer attribute")
     func mapFilterWithIntegerAttribute() throws {
         let items: [Value] = [
@@ -1360,6 +1375,21 @@ struct FiltersTests {
             ("{{ l|sort }}", [[:], [:]], "[{}, {}]"),
             ("{{ l|sort }}", [["B"], ["a"]], "[['B'], ['a']]"),
             ("{{ l|sort }}", [true, 0.5, 0], "[0, 0.5, True]"),
+            ("{{ l|sort(attribute=0)|join(',') }}", ["za", "ab"], "ab,za"),
+            ("{{ l|sort(attribute=-1)|join(',') }}", ["ab", "za"], "za,ab"),
+            ("{{ l|sort(attribute='-1')|join(',') }}", ["ab", "za"], "ab,za"),
+            ("{{ l|sort(attribute='1')|map(attribute='i')|join }}", [["1": "b", "i": 1], ["1": "a", "i": 2]], "12"),
+            ("{{ l|sort(attribute=1)|map(attribute='i')|join }}", [["1": "b", "i": 1], ["1": "a", "i": 2]], "12"),
+            (
+                "{% for d in [{1: 'b', '1': 'a'}, {1: 'a', '1': 'b'}]|sort(attribute='1') %}{{ d[1] }}{% endfor %}",
+                [], "ab"
+            ),
+            ("{{ l|sort(attribute='٠')|join(',') }}", [["b"], ["a"]], "['a'],['b']"),
+            ("{{ l|sort(attribute='١')|join(',') }}", [["x", "b"], ["y", "a"]], "['y', 'a'],['x', 'b']"),
+            (
+                "{{ l|sort(attribute='99999999999999999999')|map(attribute='i')|join }}",
+                [["99999999999999999999": "b", "i": 1], ["99999999999999999999": "a", "i": 2]], "12"
+            ),
         ] as [(String, Value, String)]
     )
     func sortMatchesJinja2(template: String, items: Value, expected: String) throws {
@@ -1372,6 +1402,8 @@ struct FiltersTests {
             ("{{ l|sort(attribute='x.y') }}", [["i": 1], ["i": 2]]),
             ("{{ l|sort(attribute='x') }}", [["i": 1], ["x": 2]]),
             ("{{ l|sort }}", [["a": 1], [:]]),
+            // Python's `str.isdigit()` accepts `²`, but `int()` rejects it.
+            ("{{ l|sort(attribute='²') }}", []),
         ] as [(String, Value)]
     )
     func sortErrors(template: String, items: Value) throws {

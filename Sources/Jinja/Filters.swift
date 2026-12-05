@@ -272,7 +272,7 @@ public enum Filters {
 
         let reverse = arguments["reverse"]!.isTruthy
         let caseSensitive = arguments["case_sensitive"]!.isTruthy
-        let key = multiAttributeGetter(arguments["attribute"]!, caseSensitive: caseSensitive)
+        let key = try multiAttributeGetter(arguments["attribute"]!, caseSensitive: caseSensitive)
 
         // Sorts as Python's `sorted(items, key=key, reverse=reverse)` does,
         // which keeps equal items in their original order in both directions.
@@ -2220,7 +2220,9 @@ private func htmlEscape(_ string: String) -> String {
 /// Returns the value of an attribute on an item.
 ///
 /// Resolves string attribute names through property members,
-/// and integer indexes into arrays or objects.
+/// and integer indexes as a subscript does,
+/// so that a negative index counts from the end of an array or string,
+/// and an integer doesn't match a dictionary's string key.
 /// Returns `undefined` when the attribute cannot be resolved.
 ///
 /// - Parameters:
@@ -2237,29 +2239,51 @@ private func resolveAttributeValue(_ item: Value, attribute: Value) throws -> Va
             return value
         }
         return try PropertyMembers.evaluate(item, name)
-    case let .int(index):
-        switch item {
-        case let .array(values):
-            if index >= 0, index < values.count {
-                return values[index]
-            }
-            return .undefined
-        case let .object(values):
-            let attributes = Namespace.get(values)?.attributes ?? values
-            return attributes[.int(index)] ?? attributes[.string(String(index))] ?? .undefined
-        default:
-            return .undefined
-        }
+    case .int:
+        return try Interpreter.evaluateComputedMember(item, attribute)
     default:
         return .undefined
     }
+}
+
+/// Returns one component of an attribute path, as Jinja2's `_prepare_attribute_parts` does.
+///
+/// Python's `str.isdigit()` accepts any Unicode digit,
+/// and `int()` then reads decimal digits from any script, such as `٠`,
+/// but raises for other digits, such as `²`.
+/// An integer too large for `Int` matches no array index or dictionary key,
+/// so it becomes `undefined`, which every lookup leaves undefined.
+///
+/// - Parameter component: One dot-separated component of an attribute path.
+/// - Returns: An integer index, `undefined` for an integer too large for `Int`, or a string name.
+/// - Throws: An error if the component has only digits but some aren't decimal digits.
+private func attributePathComponent(_ component: Substring) throws -> Value {
+    let scalars = component.unicodeScalars
+    guard !scalars.isEmpty,
+        scalars.allSatisfy({ $0.properties.numericType == .decimal || $0.properties.numericType == .digit })
+    else {
+        return .string(String(component))
+    }
+    var index: Int? = 0
+    for scalar in scalars {
+        guard scalar.properties.numericType == .decimal, let digit = scalar.properties.numericValue else {
+            throw JinjaError.runtime("invalid literal for int() with base 10: '\(component)'")
+        }
+        if let current = index {
+            let (product, multiplyOverflow) = current.multipliedReportingOverflow(by: 10)
+            let (sum, addOverflow) = product.addingReportingOverflow(Int(digit))
+            index = multiplyOverflow || addOverflow ? nil : sum
+        }
+    }
+    return index.map(Value.int) ?? .undefined
 }
 
 /// Returns a sort key function that matches Jinja2's `make_multi_attrgetter`.
 ///
 /// The attribute is a comma-separated list of dotted paths,
 /// split without trimming whitespace.
-/// A path component of only digits is an integer index.
+/// A path component of only digits is an integer index,
+/// as Python's `int(x) if x.isdigit() else x` makes it.
 /// Each key holds one value for each path,
 /// or the item itself when the attribute is `none`.
 /// A missing value is `undefined`,
@@ -2270,24 +2294,18 @@ private func resolveAttributeValue(_ item: Value, attribute: Value) throws -> Va
 ///   - attribute: The attribute: `none`, a string of paths, or an integer index.
 ///   - caseSensitive: A Boolean value that indicates whether to keep the case of string keys.
 /// - Returns: A function that returns an item's sort key.
+/// - Throws: An error if a path component has digits that Python's `int` rejects.
 private func multiAttributeGetter(
     _ attribute: Value,
     caseSensitive: Bool
-) -> (Value) throws -> [Value] {
+) throws -> (Value) throws -> [Value] {
     let paths: [[Value]]
     switch attribute {
     case .null:
         paths = [[]]
     case let .string(string):
-        paths = string.split(separator: ",", omittingEmptySubsequences: false).map { path in
-            path.split(separator: ".", omittingEmptySubsequences: false).map { component in
-                if !component.isEmpty, component.allSatisfy(\.isASCII), component.allSatisfy(\.isNumber),
-                    let index = Int(component)
-                {
-                    return .int(index)
-                }
-                return .string(String(component))
-            }
+        paths = try string.split(separator: ",", omittingEmptySubsequences: false).map { path in
+            try path.split(separator: ".", omittingEmptySubsequences: false).map(attributePathComponent)
         }
     default:
         paths = [[attribute]]
