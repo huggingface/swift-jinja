@@ -108,6 +108,14 @@ def TEXT(case):
     return re.sub(r"\{%.*?%\}|\{\{.*?\}\}|\{#.*?#\}", "", T(case), flags=re.S)
 
 
+def CODE(text, literal=lambda m: "S"):
+    """The `{{ }}` and `{% %}` tags in a template, with each string literal replaced
+    by S or by what `literal` returns for its match,
+    so that a pattern matches expressions and not plain text or strings."""
+    tags = re.findall(r"\{\{.*?\}\}|\{%.*?%\}", text, flags=re.S)
+    return " ".join(re.sub(STR, literal, tag) for tag in tags)
+
+
 def JO(jr):
     return jr.get("output") if jr.get("ok") else None
 
@@ -121,20 +129,47 @@ def _(case, jr, sr, cls):
     return cls == "a" and re.search(r"<(class|bound method|built-in|function|generator)\b", JO(jr) or "") is not None
 
 
+LOOP_CONTEXT = r"<LoopContext \d+/\d+>"
+
+
 @rule("loop-repr", "printing `loop` (Jinja2 shows <LoopContext 1/2>; swift-jinja shows a dict of the loop attributes)", "accepted artifact")
 def _(case, jr, sr, cls):
-    return cls == "a" and re.search(r"<LoopContext \d+/\d+>", JO(jr) or "") is not None
+    # The outputs must be the same apart from each printed loop.
+    j, s = JO(jr) or "", SO(sr) or ""
+    parts = re.split(LOOP_CONTEXT, j)
+    return (cls == "a" and len(parts) > 1
+            and re.fullmatch(r"\{.*?\}".join(map(re.escape, parts)), s, re.S) is not None)
 
 
 def _namespace_items_sorted(text):
-    """Text with the characters inside each `<Namespace {...}>` sorted."""
+    """Text with the `key: value` items inside each `<Namespace {...}>` sorted."""
     out, i = [], 0
     while (start := text.find("<Namespace {", i)) >= 0:
-        j, depth = start + len("<Namespace {"), 1
-        while j < len(text) and depth:
-            depth += {"{": 1, "}": -1}.get(text[j], 0)
+        items, item, j, depth, quote = [], "", start + len("<Namespace {"), 1, None
+        while j < len(text):
+            c = text[j]
             j += 1
-        out += [text[i:start], "<Namespace {", "".join(sorted(text[start + 12:j - 1])), "}"]
+            if quote:
+                if c == "\\" and j < len(text):
+                    c += text[j]
+                    j += 1
+                elif c == quote:
+                    quote = None
+            elif c in "'\"":
+                quote = c
+            elif c in "([{<":
+                depth += 1
+            elif c in ")]}>":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif c == "," and depth == 1:
+                items.append(item.strip())
+                item = ""
+                continue
+            item += c
+        items.append(item.strip())
+        out += [text[i:start], "<Namespace {", ", ".join(sorted(items)), "}"]
         i = j
     return "".join(out) + text[i:]
 
@@ -218,13 +253,18 @@ def _(case, jr, sr, cls):
 def _range_value(case, jr, sr):
     """range() returns a list, so it prints as a list, also after a case filter such as upper,
     and it equals a list in a comparison where Jinja2's range object doesn't."""
-    template = re.sub(STR, "S", T(case))
-    if re.search(r"(?<![\w.])range\(", template) is None:
+    code = CODE(T(case))
+    if re.search(r"(?<![\w.])range\(", code) is None:
         return False
     if (re.search(r"range\(-?\d+, -?\d+(?:, -?\d+)?\)", JO(jr) or "", re.I) is not None
             and re.search(r"range\(", SO(sr) or "", re.I) is None):
         return True
-    return re.search(r"[!=]=\s*range\(|(?<![\w.])range\([^()]*\)\s*[!=]=", template) is not None
+    # A comparison with a number, string, none, or boolean literal is false in both engines,
+    # so only an operand that can be a list explains a difference.
+    scalar = r"-?\d+(?:\.\d+)?|S|none|None|true|True|false|False"
+    operands = [m[1] for m in re.finditer(r"([\w.\])]+)\s*[!=]=\s*range\(", code)]
+    operands += [m[1] for m in re.finditer(r"(?<![\w.])range\([^()]*\)\s*[!=]=\s*(-?[\w.]+|[\[(])", code)]
+    return any(re.fullmatch(scalar, operand) is None for operand in operands)
 
 
 def _tuple_string_length(case, jr, sr):
@@ -296,7 +336,7 @@ def _(case, jr, sr, cls):
 
 @rule("str-filter-coercion", "string filters return '' for non-strings instead of filtering str(value) (e, escape, urlencode, indent, wordwrap, truncate, center, safe)", "new")
 def _(case, jr, sr, cls):
-    return cls == "a" and SO(sr) == "" and JO(jr) != "" and re.search(r"\|(e|escape|forceescape|urlencode|indent|wordwrap|truncate|center|trim|striptags|capitalize|title|upper|lower|replace|safe)\b", T(case)) is not None
+    return cls == "a" and SO(sr) == "" and JO(jr) != "" and re.search(r"\|(e|escape|forceescape|urlencode|indent|wordwrap|truncate|center|trim|capitalize|title|upper|lower|replace|safe)\b", T(case)) is not None
 
 
 @rule("floordiv-float", "`//` with a float operand returns an int", "harness:operators")
@@ -394,9 +434,12 @@ ENTITY = r"&(lt|gt|amp|#39|#34|quot);"
 
 def _markup_sum_hidden(case, filters):
     """Whether a template iterates, measures, or subscripts a Markup sum,
-    so that the output shows the escaped operand only as extra items or length."""
-    template = re.sub(STR, "S", T(case))
-    plus = rf"\|(?:{filters})\b(?:\([^()]*\))?\s*\+|\+\s*[\w.]+(?:\([^()]*\))?\|(?:{filters})\b"
+    so that the output shows the escaped operand only as extra items or length.
+    Escaping leaves a string literal without <, >, &, or quotes unchanged,
+    so a sum with such a literal as its other operand doesn't count."""
+    template = CODE(T(case), lambda m: "S" if re.search(r"[<>&'\"]", m[0][1:-1]) else "SAFE")
+    plus = (rf"\|(?:{filters})\b(?:\([^()]*\))?\s*\+(?!\s*SAFE\b)"
+            rf"|(?<!SAFE)(?<!SAFE )\+\s*[\w.]+(?:\([^()]*\))?\|(?:{filters})\b")
     iterables = [m[1] for m in re.finditer(r"\{%-?\s*for\b.*?\bin\b(.*?)-?%\}", template, re.S)]
     groups = [m[0] for m in re.finditer(r"\((?:[^()]|\([^()]*\))*\)\s*(?=\|(?:length|count|list)\b|\[)", template)]
     return any(re.search(plus, text) is not None for text in iterables + groups)
@@ -512,7 +555,7 @@ GLOBAL_FUNCTIONS = r"range|lipsum|dict|cycler|joiner|namespace|raise_exception|s
 
 @rule("callable-str", "a global function used as a value converts to [Function]; Jinja2 converts it to its Python repr, which can include an address", "accepted artifact")
 def _(case, jr, sr, cls):
-    template = re.sub(STR, "S", T(case))
+    template = CODE(T(case))
     if cls != "a":
         return False
     for m in re.finditer(rf"(?<![\w.|])({GLOBAL_FUNCTIONS})\b(?!\s*[(=])", template):
@@ -532,12 +575,15 @@ SCOPED_BLOCK = (r"\{%-?\s*(?:(for|macro|filter|generation|call)\b.*?|(set)\s+\w+
 
 @rule("late-set-scope", "a name read in a for, macro, call, filter, generation, or set block and first set after the block is undefined in Jinja2's block; swift-jinja reads the context value", "new (minor)")
 def _(case, jr, sr, cls):
+    # The block must read the name in an expression, and the context must give it a value
+    # for swift-jinja to read.
     template = T(case)
     first_set = {}
     for m in re.finditer(r"\{%-?\s*set\s+(\w+)\s*(?:=|-?%\})", template):
-        first_set.setdefault(m[1], m.start())
+        if m[1] in case["context"]:
+            first_set.setdefault(m[1], m.start())
     for block in re.finditer(SCOPED_BLOCK, template, re.S):
         for name, position in first_set.items():
-            if block.end() <= position and re.search(rf"(?<![\w.]){name}\b", re.sub(STR, "S", block[3])):
+            if block.end() <= position and re.search(rf"(?<![\w.]){name}\b", CODE(block[3])):
                 return True
     return False
