@@ -1415,14 +1415,12 @@ struct FiltersTests {
     // so a single item with a missing intermediate attribute raises UndefinedError.
     @Test("sort filter raises when a path reads an attribute of an undefined value")
     func sortUndefinedIntermediateAttribute() throws {
-        let error = #expect(throws: JinjaError.self) {
-            try Template("{{ l|sort(attribute='x.y') }}").render(["l": [["i": 1]]])
+        do {
+            _ = try Template("{{ l|sort(attribute='x.y') }}").render(["l": [["i": 1]]])
+            Issue.record("Expected a runtime error")
+        } catch JinjaError.runtime(let message) {
+            #expect(message == "Cannot read y of an undefined value")
         }
-        guard case .runtime(let message)? = error else {
-            Issue.record("Expected a runtime error, got \(String(describing: error))")
-            return
-        }
-        #expect(message == "Cannot read y of an undefined value")
     }
 
     @Test("groupby filter with non-array")
