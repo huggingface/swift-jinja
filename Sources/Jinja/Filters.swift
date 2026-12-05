@@ -272,44 +272,17 @@ public enum Filters {
 
         let reverse = arguments["reverse"]!.isTruthy
         let caseSensitive = arguments["case_sensitive"]!.isTruthy
+        let key = try multiAttributeGetter(arguments["attribute"]!, caseSensitive: caseSensitive)
 
-        func compare(_ lhs: Value, _ rhs: Value) throws -> Int {
-            try compareValues(lhs, rhs, caseSensitive: caseSensitive)
+        // Sorts as Python's `sorted(items, key=key, reverse=reverse)` does,
+        // which keeps equal items in their original order in both directions.
+        let keyed = try items.map { (item: $0, key: try key($0)) }
+        let ordered = try keyed.enumerated().sorted { a, b in
+            let comparison = try pythonOrder(.array(a.element.key), .array(b.element.key))
+            if comparison == 0 { return a.offset < b.offset }
+            return reverse ? comparison > 0 : comparison < 0
         }
-
-        func stableSorted(_ values: [Value], by comparator: (Value, Value) throws -> Int) rethrows
-            -> [Value]
-        {
-            return try values.enumerated().sorted { a, b in
-                let comparison = try comparator(a.element, b.element)
-                if comparison == 0 { return a.offset < b.offset }
-                return comparison < 0
-            }.map(\.element)
-        }
-
-        let sortedItems: [Value]
-        if case let .string(attribute) = arguments["attribute"] {
-            let attributes = attribute.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-
-            if attributes.isEmpty {
-                sortedItems = try stableSorted(items, by: compare)
-            } else {
-                var sorted = items
-                for attr in attributes.reversed() {
-                    sorted = try stableSorted(sorted) { a, b in
-                        let aValue = try resolveAttributeValue(a, attribute: .string(String(attr)))
-                        let bValue = try resolveAttributeValue(b, attribute: .string(String(attr)))
-                        return try compare(aValue, bValue)
-                    }
-                }
-                sortedItems = sorted
-            }
-        } else {
-            sortedItems = try stableSorted(items, by: compare)
-        }
-
-        return .array(reverse ? Array(sortedItems.reversed()) : sortedItems)
+        return .array(ordered.map(\.element.item))
     }
 
     /// Groups items by a given attribute.
@@ -658,58 +631,65 @@ public enum Filters {
         )
 
         let caseSensitive = arguments["case_sensitive"]!.isTruthy
-        let by: String
-        if case let .string(s) = arguments["by"] {
-            by = s
-        } else {
-            by = "key"
-        }
         let reverse = arguments["reverse"]!.isTruthy
+        // Jinja2 raises FilterArgumentError for any other `by`, including non-strings.
+        guard case let .string(by) = arguments["by"], by == "key" || by == "value" else {
+            throw JinjaError.runtime("dictsort requires by to be key or value")
+        }
+
+        // Python's sort key: the entry's component, lowercased if it's a string
+        // and the sort is case-insensitive.
+        func sortKey(_ component: Value) throws -> Value {
+            if !caseSensitive, case .string = component,
+                case let .function(lower) = try PropertyMembers.evaluate(component, "lower")
+            {
+                return try lower([], [:], env)
+            }
+            return component
+        }
+
+        // Sorts as Python's `sorted(entries, key=..., reverse=reverse)` does,
+        // which keeps equal entries in their original order in both directions.
+        // Lists compare element by element; two scalar keys use `<` directly,
+        // so two `none` keys throw, as they do in Python.
+        func sorted(_ keyed: [(entry: Value, key: Value)]) throws -> Value {
+            let ordered = try keyed.enumerated().sorted { a, b in
+                let (left, right) = (a.element.key, b.element.key)
+                let comparison =
+                    if case .array = left, case .array = right {
+                        try pythonOrder(left, right)
+                    } else {
+                        try left.compare(to: right)
+                    }
+                if comparison == 0 { return a.offset < b.offset }
+                return reverse ? comparison > 0 : comparison < 0
+            }
+            return .array(ordered.map(\.element.entry))
+        }
 
         if let namespace = Namespace.get(dict) {
-            guard by == "key" || by == "value" else {
-                throw JinjaError.runtime("dictsort requires by to be key or value")
-            }
             let position = by == "key" ? 0 : 1
             let entries = try namespaceItems(namespace, env: env)
-            let keyed = try entries.map { entry in
-                var key = try namespaceSortComponent(entry, at: position)
-                if !caseSensitive, case .string = key,
-                    case let .function(lower) = try PropertyMembers.evaluate(key, "lower")
-                {
-                    key = try lower([], [:], env)
+            return try sorted(
+                entries.map { entry in
+                    (entry: entry, key: try sortKey(namespaceSortComponent(entry, at: position)))
                 }
-                return (entry: entry, key: key)
-            }
-            return .array(
-                try keyed.sorted { a, b in
-                    let comparison = try a.key.compare(to: b.key)
-                    return reverse ? comparison > 0 : comparison < 0
-                }.map(\.entry)
             )
         }
 
-        let pairs = Array(dict)
-        let sortedPairs: [(key: ObjectKey, value: Value)]
         if by == "value" {
-            sortedPairs = pairs.sorted { a, b in
-                let comparison =
-                    caseSensitive
-                    ? a.value.description.compare(b.value.description)
-                    : a.value.description.localizedCaseInsensitiveCompare(b.value.description)
-                return reverse ? comparison == .orderedDescending : comparison == .orderedAscending
-            }
-        } else {
-            sortedPairs = pairs.sorted { a, b in
-                let comparison = a.key.compare(b.key, options: caseSensitive ? [] : [.caseInsensitive])
-                return reverse ? comparison == .orderedDescending : comparison == .orderedAscending
-            }
+            return try sorted(
+                dict.map { key, value in
+                    (entry: Value.array([Value(key), value]), key: try sortKey(value))
+                }
+            )
         }
 
-        let resultArray = sortedPairs.map { key, value in
-            Value.array([Value(key), value])
+        let sortedPairs = Array(dict).sorted { a, b in
+            let comparison = a.key.compare(b.key, options: caseSensitive ? [] : [.caseInsensitive])
+            return reverse ? comparison == .orderedDescending : comparison == .orderedAscending
         }
-        return .array(resultArray)
+        return .array(sortedPairs.map { key, value in Value.array([Value(key), value]) })
     }
 
     // MARK: - String Processing Filters
@@ -763,9 +743,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard case let .string(str) = args.first else {
-            return .string("")
-        }
+        guard let value = args.first else { return .string("") }
 
         _ = try resolveCallArguments(
             args: Array(args.dropFirst()),
@@ -773,6 +751,10 @@ public enum Filters {
             parameters: [],
             defaults: [:]
         )
+
+        // Like Jinja2, convert the value to a string first,
+        // so `0|striptags` is "0" and a list's tags are stripped from its repr.
+        let str = value.description
 
         // MarkupSafe's `Markup.striptags`: remove comments and tags,
         // stopping at the first one that isn't closed,
@@ -2238,7 +2220,9 @@ private func htmlEscape(_ string: String) -> String {
 /// Returns the value of an attribute on an item.
 ///
 /// Resolves string attribute names through property members,
-/// and integer indexes into arrays or objects.
+/// and integer indexes as a subscript does,
+/// so that a negative index counts from the end of an array or string,
+/// and an integer doesn't match a dictionary's string key.
 /// Returns `undefined` when the attribute cannot be resolved.
 ///
 /// - Parameters:
@@ -2255,22 +2239,119 @@ private func resolveAttributeValue(_ item: Value, attribute: Value) throws -> Va
             return value
         }
         return try PropertyMembers.evaluate(item, name)
-    case let .int(index):
-        switch item {
-        case let .array(values):
-            if index >= 0, index < values.count {
-                return values[index]
-            }
-            return .undefined
-        case let .object(values):
-            let attributes = Namespace.get(values)?.attributes ?? values
-            return attributes[.int(index)] ?? attributes[.string(String(index))] ?? .undefined
-        default:
-            return .undefined
-        }
+    case .int:
+        return try Interpreter.evaluateComputedMember(item, attribute)
     default:
         return .undefined
     }
+}
+
+/// Returns one component of an attribute path, as Jinja2's `_prepare_attribute_parts` does.
+///
+/// Python's `str.isdigit()` accepts any Unicode digit,
+/// and `int()` then reads decimal digits from any script, such as `٠`,
+/// but raises for other digits, such as `²`.
+/// An integer too large for `Int` matches no array index or dictionary key,
+/// so it becomes `undefined`, which every lookup leaves undefined.
+///
+/// - Parameter component: One dot-separated component of an attribute path.
+/// - Returns: An integer index, `undefined` for an integer too large for `Int`, or a string name.
+/// - Throws: An error if the component has only digits but some aren't decimal digits.
+private func attributePathComponent(_ component: Substring) throws -> Value {
+    let scalars = component.unicodeScalars
+    guard !scalars.isEmpty,
+        scalars.allSatisfy({ $0.properties.numericType == .decimal || $0.properties.numericType == .digit })
+    else {
+        return .string(String(component))
+    }
+    var index: Int? = 0
+    for scalar in scalars {
+        guard scalar.properties.numericType == .decimal, let digit = scalar.properties.numericValue else {
+            throw JinjaError.runtime("invalid literal for int() with base 10: '\(component)'")
+        }
+        if let current = index {
+            let (product, multiplyOverflow) = current.multipliedReportingOverflow(by: 10)
+            let (sum, addOverflow) = product.addingReportingOverflow(Int(digit))
+            index = multiplyOverflow || addOverflow ? nil : sum
+        }
+    }
+    return index.map(Value.int) ?? .undefined
+}
+
+/// Returns a sort key function that matches Jinja2's `make_multi_attrgetter`.
+///
+/// The attribute is a comma-separated list of dotted paths,
+/// split without trimming whitespace.
+/// A path component of only digits is an integer index,
+/// as Python's `int(x) if x.isdigit() else x` makes it.
+/// Each key holds one value for each path,
+/// or the item itself when the attribute is `none`.
+/// A missing value is `undefined`,
+/// and looking up a component of an undefined value throws.
+/// Strings are lowercased unless `caseSensitive` is true.
+///
+/// - Parameters:
+///   - attribute: The attribute: `none`, a string of paths, or an integer index.
+///   - caseSensitive: A Boolean value that indicates whether to keep the case of string keys.
+/// - Returns: A function that returns an item's sort key.
+/// - Throws: An error if a path component has digits that Python's `int` rejects.
+private func multiAttributeGetter(
+    _ attribute: Value,
+    caseSensitive: Bool
+) throws -> (Value) throws -> [Value] {
+    let paths: [[Value]]
+    switch attribute {
+    case .null:
+        paths = [[]]
+    case let .string(string):
+        paths = try string.split(separator: ",", omittingEmptySubsequences: false).map { path in
+            try path.split(separator: ".", omittingEmptySubsequences: false).map(attributePathComponent)
+        }
+    default:
+        paths = [[attribute]]
+    }
+
+    return { item in
+        try paths.map { path in
+            var value = item
+            for component in path {
+                if value == .undefined {
+                    throw JinjaError.runtime("Cannot read \(component) of an undefined value")
+                }
+                value = try resolveAttributeValue(value, attribute: component)
+            }
+            if !caseSensitive, case let .string(string) = value {
+                return .string(string.lowercased())
+            }
+            return value
+        }
+    }
+}
+
+/// Orders two values as Python's `<` does for sort keys.
+///
+/// Lists compare element by element:
+/// the first pair of elements that aren't equal decides the order,
+/// and otherwise the shorter list comes first.
+/// Equal values, including two `none` or two undefined values, are equal
+/// without an ordering comparison.
+///
+/// - Parameters:
+///   - lhs: The left-hand value.
+///   - rhs: The right-hand value.
+/// - Returns: A negative value if `lhs` precedes `rhs`,
+///   zero if they are equal,
+///   and a positive value if `lhs` follows `rhs`.
+/// - Throws: An error if Python can't order the first pair of values that differ.
+private func pythonOrder(_ lhs: Value, _ rhs: Value) throws -> Int {
+    if case let .array(left) = lhs, case let .array(right) = rhs {
+        for (a, b) in zip(left, right) where !a.isEquivalent(to: b) {
+            return try pythonOrder(a, b)
+        }
+        return left.count < right.count ? -1 : left.count > right.count ? 1 : 0
+    }
+    if lhs.isEquivalent(to: rhs) { return 0 }
+    return try lhs.compare(to: rhs)
 }
 
 /// Compares two values for ordering.

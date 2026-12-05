@@ -343,7 +343,9 @@ public enum Value: Sendable {
         case let (.int(a), .int(b)):
             guard b != 0 else { throw JinjaError.runtime("Modulo by zero") }
             // `Int.min % -1` overflows in Swift; the remainder is 0.
-            return .int(a.remainderReportingOverflow(dividingBy: b).partialValue)
+            let remainder = a.remainderReportingOverflow(dividingBy: b).partialValue
+            // Python's `%` takes the sign of the divisor; Swift's takes the sign of the dividend.
+            return .int(remainder != 0 && (remainder < 0) != (b < 0) ? remainder + b : remainder)
         default:
             throw JinjaError.runtime("Modulo operation requires integers (\(self) and \(other))")
         }
@@ -357,8 +359,10 @@ public enum Value: Sendable {
         switch (self, other) {
         case let (.int(a), .int(b)):
             guard b != 0 else { throw JinjaError.runtime("Division by zero") }
-            // Integer division in Swift already floors
-            return .int(try checkedInt(a.dividedReportingOverflow(by: b), "\(a) // \(b)"))
+            // Swift's integer division truncates toward zero; Python's `//` floors.
+            let quotient = try checkedInt(a.dividedReportingOverflow(by: b), "\(a) // \(b)")
+            let flooring = a % b != 0 && (a < 0) != (b < 0)
+            return .int(flooring ? quotient - 1 : quotient)
         case let (.double(a), .double(b)):
             guard b != 0 else { throw JinjaError.runtime("Division by zero") }
             return .int(try truncatedInt(floor(a / b)))
@@ -423,11 +427,9 @@ public enum Value: Sendable {
         case let (.double(a), .double(b)):
             return a < b ? -1 : a > b ? 1 : 0
         case let (.int(a), .double(b)):
-            let val = Double(a)
-            return val < b ? -1 : val > b ? 1 : 0
+            return Self.compareExactly(a, b)
         case let (.double(a), .int(b)):
-            let val = Double(b)
-            return a < val ? -1 : a > val ? 1 : 0
+            return -Self.compareExactly(b, a)
         case let (.string(a), .string(b)):
             return a < b ? -1 : a > b ? 1 : 0
         case (.boolean, .boolean), (.boolean, .int), (.boolean, .double),
@@ -439,6 +441,24 @@ public enum Value: Sendable {
                 "Cannot compare values of different types (\(self) and \(other))"
             )
         }
+    }
+
+    /// Compares an integer with a double without rounding the integer, as Python does.
+    ///
+    /// Converting a large integer to a double can round it to an adjacent value,
+    /// so this compares the integer with the double's integral part instead,
+    /// and then with its fractional part.
+    /// A NaN compares as equal, as it does in the other numeric cases.
+    private static func compareExactly(_ a: Int, _ b: Double) -> Int {
+        if b.isNaN { return 0 }
+        // Double(Int.max) is 2^63, the first double above every Int.
+        if b >= Double(Int.max) { return -1 }
+        if b < Double(Int.min) { return 1 }
+        let integral = b.rounded(.towardZero)
+        let whole = Int(integral)
+        if a != whole { return a < whole ? -1 : 1 }
+        let fraction = b - integral
+        return fraction > 0 ? -1 : fraction < 0 ? 1 : 0
     }
 
     /// Checks if the current value is contained in another value.
@@ -532,10 +552,9 @@ extension Value: CustomStringConvertible {
         case .string(let s): return s
         case .double(let n): return String(n)
         case .int(let i): return String(i)
-        case .boolean, .null, .array, .object: return pythonRepr
+        case .boolean, .null, .array, .object, .macro: return pythonRepr
         case .undefined: return ""
         case .function: return "[Function]"
-        case .macro(let m): return "[Macro \(m.name)]"
         }
     }
 

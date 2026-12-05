@@ -19,6 +19,20 @@ struct InterpreterTests {
             #expect(result == .int(2))
         }
 
+        /// Expected strings were rendered with jinja2 3.1.6.
+        @Test(
+            "Floor division and modulo with negative integers floor",
+            arguments: [
+                ("{{ -1 // 2 }}", "-1"),
+                ("{{ -7 // 2 }} {{ 7 // -2 }} {{ -7 // -2 }}", "-4 -4 3"),
+                ("{{ -7 % 2 }} {{ 7 % -2 }} {{ -7 % -2 }}", "1 -1 -1"),
+                ("{% if x // 2 %}T{% elif missing|tojson %}E{% endif %}", "T"),
+            ]
+        )
+        func floorDivisionNegative(template: String, expected: String) throws {
+            #expect(try Template(template).render(["x": -1]) == expected)
+        }
+
         @Test("Floor division by zero throws error")
         func floorDivisionByZero() throws {
             #expect(throws: JinjaError.self) {
@@ -313,6 +327,79 @@ struct InterpreterTests {
         let template = try Template("{% for x in items if x > 10 %}{{ x }}{% else %}empty{% endfor %}")
         let result = try template.render(["items": .array([.int(1), .int(2), .int(3)])])
         #expect(result == "empty")
+    }
+
+    /// Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "Assignments in a for loop's else block stay local to the loop",
+        arguments: [
+            ("{% for k1, v2 in '' %}{% else %}{% set v3 = 0 %}{{ v3 }}{% endfor %}|{{ v3 }}", "0|"),
+            ("{% set v3 = 1 %}{% for x in [] %}{% else %}{% set v3 = 0 %}{{ v3 }}{% endfor %}|{{ v3 }}", "0|1"),
+            ("{% set ns = namespace(a=1) %}{% for x in [] %}{% else %}{% set ns.a = 2 %}{% endfor %}{{ ns.a }}", "2"),
+        ]
+    )
+    func forLoopElseScope(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
+    /// Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "Assignments in a for loop body don't carry into the next iteration",
+        arguments: [
+            (
+                "{% for i in [1, 2, 3] %}{{ x }}{% set x = i %}{{ x }}{% endfor %}|{{ x }}",
+                ["x": Value.int(9)], "919293|9"
+            ),
+            ("{% for i in [1, 2] %}{% set x = x ~ i %}{{ x }}{% endfor %}", ["x": .string("a")], "a1a2"),
+            ("{% for i in [1, 2] %}{{ x }}{% if true %}{% set x = i %}{% endif %}{% endfor %}", [:], ""),
+            ("{% for i in [1, 2] %}{{ x }}{% set x = i %}{% else %}e{% endfor %}", ["x": .int(0)], "00"),
+            ("{% for m in [1, 2] %}{% if d %}<{% endif %}{% set d = '' %}{% endfor %}", ["d": .boolean(true)], "<<"),
+        ]
+    )
+    func forLoopBodyScope(template: String, context: [String: Value], expected: String) throws {
+        #expect(try Template(template).render(context) == expected)
+    }
+
+    /// Jinja2 runs the `else` block unless an iteration reaches the end of the body.
+    /// Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "For loop runs the else block when no iteration completes",
+        arguments: [
+            ("{% for x in items %}{% break %}{% else %}A{% endfor %}", "A"),
+            ("{% for x in items %}{% continue %}{% else %}B{% endfor %}", "B"),
+            ("{% for x in items %}{% if x == 1 %}{% continue %}{% endif %}{% else %}C{% endfor %}", ""),
+            ("{% for x in items %}{% if x == 2 %}{% break %}{% endif %}{{ x }}{% else %}D{% endfor %}", "1"),
+        ]
+    )
+    func forLoopElseAfterLoopControl(template: String, expected: String) throws {
+        let result = try Template(template).render(["items": .array([.int(1), .int(2)])])
+        #expect(result == expected)
+    }
+
+    /// Jinja2 keeps assignments in a block body local to the block,
+    /// but a namespace attribute that the body sets stays set.
+    /// Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "Assignments in a block body stay local to the block",
+        arguments: [
+            ("{% set blk %}{% set v = 1 %}{% set ns.a = 2 %}{% endset %}{{ v is defined }} {{ ns.a }}", "False 2"),
+            (
+                "{% filter upper %}{% set v = 1 %}{% set ns.a = 3 %}{% endfilter %}"
+                    + "{{ v is defined }} {{ ns.a }}",
+                "False 3"
+            ),
+            (
+                "{% generation %}{% set v = 1 %}{% set ns.a = 4 %}{% endgeneration %}"
+                    + "{{ v is defined }} {{ ns.a }}",
+                "False 4"
+            ),
+            ("{% set v = 5 %}{% filter upper %}{{ v }}{% set v = 6 %}{{ v }}{% endfilter %}{{ v }}", "565"),
+            ("{% set x = 'A' %}{% filter upper|replace(x, 'C') %}B{% set x = 'B' %}{% endfilter %}{{ x }}", "CA"),
+        ]
+    )
+    func blockBodyAssignmentsStayLocal(template: String, expected: String) throws {
+        let source = "{% set ns = namespace(a=1) %}" + template
+        #expect(try Template(source).render([:]) == expected)
     }
 
     @Test("Filtered for loop skips the else block when an item passes the test")
