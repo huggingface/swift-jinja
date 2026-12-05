@@ -860,6 +860,20 @@ struct ValueTests {
         #expect(try Value.int(2).compare(to: .double(3.5)) == -1)
     }
 
+    /// Python compares an integer with a float exactly,
+    /// even where converting the integer to a double would round it.
+    @Test("Int compare Double without rounding the Int")
+    func intCompareDoubleExactly() throws {
+        #expect(try Value.int(9_007_199_254_740_993).compare(to: .double(9_007_199_254_740_992)) == 1)
+        #expect(try Value.double(9_007_199_254_740_992).compare(to: .int(9_007_199_254_740_993)) == -1)
+        #expect(try Value.int(Int.max).compare(to: .double(9_223_372_036_854_775_808)) == -1)
+        #expect(try Value.int(Int.min).compare(to: .double(-9_223_372_036_854_775_808)) == 0)
+        #expect(try Value.int(-2).compare(to: .double(-1.5)) == -1)
+        #expect(try Value.int(-1).compare(to: .double(-1.5)) == 1)
+        #expect(try Value.int(0).compare(to: .double(.infinity)) == -1)
+        #expect(try Value.int(0).compare(to: .double(-.infinity)) == 1)
+    }
+
     // MARK: - isEquivalent edge cases
 
     @Test("isEquivalent double/int")

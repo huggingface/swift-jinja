@@ -427,11 +427,9 @@ public enum Value: Sendable {
         case let (.double(a), .double(b)):
             return a < b ? -1 : a > b ? 1 : 0
         case let (.int(a), .double(b)):
-            let val = Double(a)
-            return val < b ? -1 : val > b ? 1 : 0
+            return Self.compareExactly(a, b)
         case let (.double(a), .int(b)):
-            let val = Double(b)
-            return a < val ? -1 : a > val ? 1 : 0
+            return -Self.compareExactly(b, a)
         case let (.string(a), .string(b)):
             return a < b ? -1 : a > b ? 1 : 0
         case (.boolean, .boolean), (.boolean, .int), (.boolean, .double),
@@ -443,6 +441,24 @@ public enum Value: Sendable {
                 "Cannot compare values of different types (\(self) and \(other))"
             )
         }
+    }
+
+    /// Compares an integer with a double without rounding the integer, as Python does.
+    ///
+    /// Converting a large integer to a double can round it to an adjacent value,
+    /// so this compares the integer with the double's integral part instead,
+    /// and then with its fractional part.
+    /// A NaN compares as equal, as it does in the other numeric cases.
+    private static func compareExactly(_ a: Int, _ b: Double) -> Int {
+        if b.isNaN { return 0 }
+        // Double(Int.max) is 2^63, the first double above every Int.
+        if b >= Double(Int.max) { return -1 }
+        if b < Double(Int.min) { return 1 }
+        let integral = b.rounded(.towardZero)
+        let whole = Int(integral)
+        if a != whole { return a < whole ? -1 : 1 }
+        let fraction = b - integral
+        return fraction > 0 ? -1 : fraction < 0 ? 1 : 0
     }
 
     /// Checks if the current value is contained in another value.
