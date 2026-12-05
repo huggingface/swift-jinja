@@ -23,13 +23,15 @@ class FixedDifferenceTests(unittest.TestCase):
         self.assertIsNone(self.label("{{ {'a': 10}|list }}", "['a']",
                                     'JinjaError: runtime("Unrelated failure")', cls="b"))
 
-    def test_sort_missing_attributes_keeps_its_own_label(self):
+    def test_sort_of_equal_missing_values_is_unlabeled(self):
         error = 'JinjaError: runtime("Cannot compare values of different types ( and )")'
-        self.assertEqual(self.label("{{ {'a': 1, 'b': 2}|list|sort(attribute='k') }}",
-                                    "['a', 'b']", error, cls="b"), "sort-undefined")
-        self.assertEqual(self.label("{{ [missing, missing]|sort }}",
-                                    "[Undefined, Undefined]", error, cls="b"), "sort-undefined")
-        self.assertIsNone(self.label("{{ {'a': 1}|list }}", "['a']", error, cls="b"))
+        self.assertIsNone(self.label("{{ {'a': 1, 'b': 2}|list|sort(attribute='k') }}",
+                                     "['a', 'b']", error, cls="b"))
+        self.assertIsNone(self.label("{{ [missing, missing]|sort }}",
+                                     "[Undefined, Undefined]", error, cls="b"))
+        self.assertIsNone(self.label("{{ [none, none]|sort }}", "[None, None]",
+                                     'JinjaError: runtime("Cannot compare values of different types (None and None)")',
+                                     cls="b"))
 
     def test_other_fixed_differences_are_unlabeled(self):
         self.assertIsNone(self.label("{{ true|int }}", "1", "0"))
@@ -41,6 +43,12 @@ class FixedDifferenceTests(unittest.TestCase):
         self.assertIsNone(self.label("{{ missing is sequence }}", "True", "False"))
         self.assertIsNone(self.label("{{ 2 in ['a', 2] }}", "True",
                                     'JinjaError: runtime("Cannot compare values of different types (a and 2)")', cls="b"))
+
+    def test_loop_body_assignment_scope_is_fixed(self):
+        self.assertIsNone(self.label("{% for i in [1, 2] %}{% set x = x ~ i %}{{ x }}{% endfor %}",
+                                     "a1a2", "a1a12", {"x": "a"}))
+        self.assertIsNone(self.label("{% for m5 in messages %}{{ f1 }}{% set f1 = 1 %}{% endfor %}",
+                                     "", "1", {"messages": [{}, {}]}))
 
     def test_undefined_membership_operator_is_fixed(self):
         error = 'JinjaError: runtime("Cannot compare values of different types (1 and )")'
@@ -102,9 +110,20 @@ class FixedDifferenceTests(unittest.TestCase):
             ('{% set y = "b"|e %}{{ "<" + y }}', "&lt;b", "<b"),
             ('{{ "<"|safe + "<" }}', "<&lt;", "<<"),
             ('{{ "&lt;"|safe + "&lt;" }}', "&lt;&amp;lt;", "&lt;&lt;"),
+            ("{{ ('<'|e + '</s>').title() }}", "&Lt;&Lt;/S&Gt;", "&Lt;</S>"),
+            ("{% for c in (''|tojson + '<') %}{{ c }},{% endfor %}", '",",&,l,t,;,', '",",<,'),
+            ("{% for c in tools|tojson + s.rstrip('ab') %}a{% endfor %}", "aaaaa", "aaa"),
+            ("{{ ('<'|e + '<')|length }}", "8", "5"),
+            ("{{ ('x' + y|e)[2] }}", "l", "x"),
         ]:
             with self.subTest(template=template):
                 self.assertTrue(self.matches("markup-concat", template, jinja, swift))
+
+    def test_tojson_sum_in_transformers_mode_is_unlabeled(self):
+        case = {"template": "{% for c in (''|tojson + '<') %}{{ c }},{% endfor %}",
+                "context": {}, "mode": "transformers", "options": {}}
+        self.assertIsNone(known.label(case, {"ok": True, "output": '",",&,l,t,;,'},
+                                      {"ok": True, "output": '",",<,'}, "a"))
 
     def test_other_escape_differences_are_unlabeled(self):
         for template, jinja, swift in [
@@ -112,6 +131,9 @@ class FixedDifferenceTests(unittest.TestCase):
             ("a + b {{ s|escape }}|{{ t }}", "a + b &lt;|&lt;", "a + b &lt;|<"),
             ('{{ "<"|e + "a" }}', "&lt;a", "&lt;b"),
             ('{{ "<" + "b" }}|{{ s }}', "<b|&lt;", "<b|<"),
+            ("{{ ('<'|e).title() }}", "&Lt;", "&LT;"),
+            ("{% for c in s|e %}{{ c }}{% endfor %}{{ a + b }}", "xx", "x"),
+            ("{{ (s|e)|length }}{{ a + b }}", "4", "1"),
         ]:
             with self.subTest(template=template):
                 self.assertFalse(self.matches("markup-concat", template, jinja, swift))
@@ -122,6 +144,31 @@ class FixedDifferenceTests(unittest.TestCase):
         self.assertEqual(self.label("{{ (s1 ~ (n2,))|count }}", "9", "8", context), "tuple-repr")
         self.assertEqual(self.label("{{ ((1,)|string ~ (2,)|string)|length }}", "8", "6"), "tuple-repr")
 
+    def test_range_values_are_labeled(self):
+        for template, jinja, swift in [
+            ("{{ range(-2)|string|upper }}x", "RANGE(0, -2)x", "[]x"),
+            ("{{ range(3)|string|title }}", "Range(0, 3)", "[0, 1, 2]"),
+            ("{% set l1 = d1|dictsort|sort %}{{ l1 != range(-2) }}", "True", "False"),
+            ("{{ range(2) == [0, 1] }}", "False", "True"),
+        ]:
+            with self.subTest(template=template):
+                self.assertEqual(self.label(template, jinja, swift, {"d1": {}}), "tuple-repr")
+
+    def test_other_range_differences_are_unlabeled(self):
+        for template, jinja, swift in [
+            ("{{ range(3)|join }}", "012", "01"),
+            ("{{ x == y }}{{ range(2)|list }}", "True[0, 1]", "False[0, 1]"),
+            ("{{ 'range(0, 3)'|upper }}", "RANGE(0, 3)", "x"),
+            ("{{ x.range(1) == 1 }}", "True", "False"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, jinja, swift))
+
+    def test_printed_loop_is_labeled(self):
+        self.assertEqual(self.label("{% for ch2 in 'a' %}{{ loop }}{% endfor %}", "<LoopContext 1/1>",
+                                    "{'index': 1, 'index0': 0, 'first': True}"), "loop-repr")
+        self.assertIsNone(self.label("{% for ch2 in 'ab' %}{{ loop.index }}{% endfor %}", "12", "11"))
+
     def test_other_counted_differences_are_unlabeled(self):
         context = {"s1": "True", "n2": 10}
         self.assertIsNone(self.label("{{ (s1 ~ (n2,))|count }}", "9", "7", context))
@@ -129,6 +176,83 @@ class FixedDifferenceTests(unittest.TestCase):
         self.assertIsNone(self.label("{{ (s1 ~ (n2, 1))|count }}", "11", "10", context))
         self.assertIsNone(self.label("{{ (s1 ~ n2)|count }}", "6", "5", context))
         self.assertIsNone(self.label("{{ [(n2,)]|count }}", "2", "1", context))
+
+    def test_whitespace_split_is_fixed(self):
+        self.assertIsNone(self.label("{{ s.split() }}", "['a', 'b']", "['a\\u3000b']",
+                                     context={"s": "a\u3000b"}))
+        self.assertIsNone(self.label("{{ s.split()[1] }}", "b",
+                                     'JinjaError: runtime("Index out of range")',
+                                     context={"s": "a\nb"}, cls="b"))
+
+    def test_namespace_order_is_labeled(self):
+        self.assertEqual(self.label("{% set ns1 = namespace(n=n1, found=false) %}{{ ns1 }}{{ l1 }}",
+                                    "<Namespace {'n': 2, 'found': False}>[]",
+                                    "<Namespace {'found': False, 'n': 2}>[]", {"n1": 2, "l1": []}),
+                         "namespace-order")
+        self.assertEqual(self.label("{{ [namespace(b={'y': 1}, a=2)] }}",
+                                    "[<Namespace {'b': {'y': 1}, 'a': 2}>]",
+                                    "[<Namespace {'a': 2, 'b': {'y': 1}}>]"),
+                         "namespace-order")
+
+    def test_other_namespace_differences_are_unlabeled(self):
+        for template, jinja, swift in [
+            ("{{ namespace(b=2, a=3) }}", "<Namespace {'b': 2, 'a': 3}>", "<Namespace {'a': 3, 'b': 1}>"),
+            ("{{ namespace({'z': 1}, a=3) }}", "<Namespace {'z': 1, 'a': 3}>", "<Namespace {'a': 3}>"),
+            ("{{ namespace(a=1) }}{{ x }}", "<Namespace {'a': 1}>ab", "<Namespace {'a': 1}>ba"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, jinja, swift))
+
+    def test_global_function_strings_are_labeled(self):
+        for template, jinja, swift in [
+            ("{% set v3 = range %}{{ v3|string|count }}", "36", "10"),
+            ("{% set blk2 %}{{ range }}{% endset %}{{ blk2.lstrip().replace('', 'a') }}",
+             "a<afauanacataiaoana asaaafaea_araaanagaea aaata a0axa1a0a3a8abaca5a4a0a>a",
+             "a[aFauanacataiaoana]a"),
+            ("{{ (namespace ~ 'x')|length }}", "39", "11"),
+        ]:
+            with self.subTest(template=template):
+                self.assertEqual(self.label(template, jinja, swift), "callable-str")
+
+    def test_called_global_functions_are_unlabeled(self):
+        for template, jinja, swift in [
+            ("{{ range(3)|list }}", "[0, 1, 2]", "[0, 1]"),
+            ("{{ namespace(a=1).a }}", "1", "2"),
+            ("{{ 'range'|length }}{{ x.range }}", "5a", "5b"),
+            ("{% for range in [1] %}{{ range }}{% endfor %}", "1", "2"),
+            ("{% macro m(dict) %}{{ dict }}{% endmacro %}{{ m(1) }}", "1", "2"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, jinja, swift))
+
+    def test_name_set_after_a_block_that_reads_it_is_labeled(self):
+        context = {"f1": 0.5}
+        self.assertEqual(self.label("{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f1 = '' %}",
+                                    "", "0.5", context), "late-set-scope")
+        self.assertEqual(self.label("{% macro m() %}{{ f1 }}{% endmacro %}{{ m() }}{% set f1 = 1 %}",
+                                    "", "0.5", context), "late-set-scope")
+        for template in [
+            "{% filter lower %}{{ f1 }}{% endfilter %}{% set f1 = '' %}",
+            "{% generation %}{{ f1 }}{% endgeneration %}{% set f1 = '' %}",
+            "{% call m() %}{{ f1 }}{% endcall %}{% set f1 = '' %}",
+            "{% set b %}{{ f1 }}{% endset %}{{ b }}{% set f1 = '' %}",
+        ]:
+            with self.subTest(template=template):
+                self.assertEqual(self.label(template, "", "0.5", context), "late-set-scope")
+
+    def test_other_set_scope_differences_are_unlabeled(self):
+        context = {"f1": 0.5}
+        for template in [
+            "{% set f1 = 2 %}{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f1 = 1 %}",
+            "{% if true %}{{ f1 }}{% endif %}{% set f1 = '' %}",
+            "{% for x1 in 'a' %}{{ ns.f1 }}{{ 'f1' }}{% endfor %}{% set f1 = '' %}",
+            "{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f2 = '' %}",
+            "{% generation %}{{ f1 }}{% set f1 = '' %}{% endgeneration %}",
+            "{% set b = 1 %}{{ f1 }}{% set f1 %}x{% endset %}",
+            "{% set b = f1 %}{% set c %}x{% endset %}{% set f1 = '' %}",
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, "", "0.5", context))
 
     def test_non_namespace_assignment_remains_labeled(self):
         case = {"template": "{% set x = {} %}{% set x.a = 1 %}{{ x.a }}",

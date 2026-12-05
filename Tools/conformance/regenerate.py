@@ -70,10 +70,10 @@ CAUSES = [
     ("raw-with", "Missing {% raw %} and {% with %} statements", r"raw|literal\.with\.|TestWith"),
     ("loop-filter", "for ... if: loop variables and else computed before filtering",
      r"literal\.for\.filter_|test_loop_filter|Mistral-7B-Instruct-v0\.3\.tools_rich"),
-    ("loop-other", "Other loop semantics: undefined iterables, per-iteration scope, loop.changed, loop.depth, "
+    ("loop-other", "Other loop semantics: undefined iterables, loop.changed, loop.depth, "
      "recursive loops, tuple unpacking",
      r"literal\.(for\.|undef\.iter_join)|TestForLoop::(test_else|test_empty_blocks|test_changed|test_recursive"
-     r"|test_intended_scoping|test_loop_errors|test_loop_unassignable)"),
+     r"|test_loop_errors|test_loop_unassignable)"),
     ("py-str", "Python str() and repr() of values: True/False/None, quoted strings in lists and dicts, tuples",
      r"literal\.fmt\."),
     ("unicode", "String length and indexing by grapheme instead of code point", r"literal\.strm\.emoji"),

@@ -45,7 +45,7 @@ PRECISE = {
     "crash", "timeout", "plus-ws", "concat-nonstr", "bool-arith", "float-mod", "bigint",
     "format-spec", "lenient-undefined", "lenient-str-plus", "ns-attr", "loopctl-outside", "condexpr-in-tag",
     "filter-on-undefined", "slice-nonseq", "chained-condexpr", "lenient-filter-types",
-    "lenient-other", "markup-repr", "callable-repr", "tuple-subscript", "sort-none",
+    "lenient-other", "markup-repr", "callable-repr", "tuple-subscript", "namespace-order", "loop-repr",
 }
 
 
@@ -121,6 +121,30 @@ def _(case, jr, sr, cls):
     return cls == "a" and re.search(r"<(class|bound method|built-in|function|generator)\b", JO(jr) or "") is not None
 
 
+@rule("loop-repr", "printing `loop` (Jinja2 shows <LoopContext 1/2>; swift-jinja shows a dict of the loop attributes)", "accepted artifact")
+def _(case, jr, sr, cls):
+    return cls == "a" and re.search(r"<LoopContext \d+/\d+>", JO(jr) or "") is not None
+
+
+def _namespace_items_sorted(text):
+    """Text with the characters inside each `<Namespace {...}>` sorted."""
+    out, i = [], 0
+    while (start := text.find("<Namespace {", i)) >= 0:
+        j, depth = start + len("<Namespace {"), 1
+        while j < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[j], 0)
+            j += 1
+        out += [text[i:start], "<Namespace {", "".join(sorted(text[start + 12:j - 1])), "}"]
+        i = j
+    return "".join(out) + text[i:]
+
+
+@rule("namespace-order", "a namespace keeps its keyword arguments sorted by name; Jinja2 keeps them in call order", "new (minor)")
+def _(case, jr, sr, cls):
+    j, s = JO(jr) or "", SO(sr) or ""
+    return cls == "a" and "<Namespace {" in j and _namespace_items_sorted(j) == _namespace_items_sorted(s)
+
+
 @rule("markup-repr", "repr of Markup strings inside lists and dicts (Markup('...'))", "accepted artifact")
 def _(case, jr, sr, cls):
     return cls == "a" and "Markup(" in (JO(jr) or "")
@@ -177,11 +201,11 @@ def _(case, jr, sr, cls):
     return "support the format spec" in SE(sr) or "conversion" in SE(sr) and ".format(" in T(case)
 
 
-@rule("tuple-repr", "tuples, dict.items(), range() print as lists; a one-element tuple's string is one character shorter, which changes its |count or |length", "harness:py-str")
+@rule("tuple-repr", "tuples, dict.items(), range() print as lists; a one-element tuple's string is one character shorter, which changes its |count or |length; range() equals a list", "harness:py-str")
 def _(case, jr, sr, cls):
     if cls != "a":
         return False
-    if _tuple_string_length(case, jr, sr):
+    if _tuple_string_length(case, jr, sr) or _range_value(case, jr, sr):
         return True
     j = _j(jr)
     j2 = re.sub(r"dict_(items|keys|values)\((.*)\)", r"\2", j)
@@ -189,6 +213,18 @@ def _(case, jr, sr, cls):
                 lambda m: str(list(range(int(m.group(1)), int(m.group(2)), int(m.group(3) or 1)))), j2)
     j2 = j2.replace(",)", ")").replace("(", "[").replace(")", "]")
     return j2 == _s(sr).replace("(", "[").replace(")", "]") and j != _s(sr)
+
+
+def _range_value(case, jr, sr):
+    """range() returns a list, so it prints as a list, also after a case filter such as upper,
+    and it equals a list in a comparison where Jinja2's range object doesn't."""
+    template = re.sub(STR, "S", T(case))
+    if re.search(r"(?<![\w.])range\(", template) is None:
+        return False
+    if (re.search(r"range\(-?\d+, -?\d+(?:, -?\d+)?\)", JO(jr) or "", re.I) is not None
+            and re.search(r"range\(", SO(sr) or "", re.I) is None):
+        return True
+    return re.search(r"[!=]=\s*range\(|(?<![\w.])range\([^()]*\)\s*[!=]=", template) is not None
 
 
 def _tuple_string_length(case, jr, sr):
@@ -268,11 +304,6 @@ def _(case, jr, sr, cls):
     return cls == "a" and "//" in T(case) and re.search(r"\.0\b", JO(jr) or "") is not None
 
 
-@rule("neg-mod", "`%` and `//` with negative operands truncate instead of flooring", "harness:operators")
-def _(case, jr, sr, cls):
-    return cls == "a" and re.search(r"%|//", T(case)) is not None
-
-
 @rule("str-iter-filters", "list filters on a string do not iterate its characters (sort, batch, slice, map, groupby, select, unique)", "new")
 def _(case, jr, sr, cls):
     return cls == "a" and SO(sr) in ("[]", "") and re.search(r"(\'[^']*\'|\"[^\"]*\"|s\d|_token|ch\d+)\|(sort|batch|slice|map|groupby|select|reject|unique|reverse)", T(case)) is not None
@@ -307,11 +338,6 @@ def _(case, jr, sr, cls):
 @rule("title-filter", "the title filter capitalizes after any non-letter; Jinja2 only after whitespace, -, (, {, [, <", "new")
 def _(case, jr, sr, cls):
     return cls == "a" and "|title" in T(case)
-
-
-@rule("split-ws", "str.split() without arguments splits only on some whitespace", "harness:str-methods")
-def _(case, jr, sr, cls):
-    return cls == "a" and ".split()" in T(case)
 
 
 @rule("cased-test", "`'' is lower` / `is upper` are true for strings without cased characters", "new (minor)")
@@ -351,17 +377,29 @@ def _(case, jr, sr, cls):
 
 @rule("markup-concat", "escape (and tojson in the default environment) return Markup, and Markup + str escapes the str", "accepted artifact")
 def _(case, jr, sr, cls):
-    pat = r"\|(tojson|e|escape|forceescape|safe)\b" if case["mode"] == "default" else r"\|(e|escape|forceescape|safe)\b"
-    if cls != "a" or re.search(pat, T(case)) is None:
+    filters = "tojson|e|escape|forceescape|safe" if case["mode"] == "default" else "e|escape|forceescape|safe"
+    if cls != "a" or re.search(rf"\|({filters})\b", T(case)) is None:
         return False
     if re.search(ENTITY, JO(jr) or "") is not None and re.search(ENTITY, SO(sr) or "") is None:
         return True
     # With `+` on a Markup value, Jinja2 escapes the other operand,
     # so the outputs differ only in escaping, even when both have entities.
-    return _has_plus(case) and JO(jr) != SO(sr) and _unescape(JO(jr)) == _unescape(SO(sr))
+    if _has_plus(case) and JO(jr) != SO(sr) and _unescape(JO(jr)) == _unescape(SO(sr)):
+        return True
+    return _markup_sum_hidden(case, filters)
 
 
 ENTITY = r"&(lt|gt|amp|#39|#34|quot);"
+
+
+def _markup_sum_hidden(case, filters):
+    """Whether a template iterates, measures, or subscripts a Markup sum,
+    so that the output shows the escaped operand only as extra items or length."""
+    template = re.sub(STR, "S", T(case))
+    plus = rf"\|(?:{filters})\b(?:\([^()]*\))?\s*\+|\+\s*[\w.]+(?:\([^()]*\))?\|(?:{filters})\b"
+    iterables = [m[1] for m in re.finditer(r"\{%-?\s*for\b.*?\bin\b(.*?)-?%\}", template, re.S)]
+    groups = [m[0] for m in re.finditer(r"\((?:[^()]|\([^()]*\))*\)\s*(?=\|(?:length|count|list)\b|\[)", template)]
+    return any(re.search(plus, text) is not None for text in iterables + groups)
 
 
 def _has_plus(case):
@@ -370,6 +408,8 @@ def _has_plus(case):
 
 
 def _unescape(text):
+    # A case filter such as title changes `&lt;` to `&Lt;`, which html.unescape reads as another entity.
+    text = re.sub(ENTITY, lambda m: m[0].lower(), text, flags=re.I)
     while True:
         unescaped = html.unescape(text)
         if unescaped == text:
@@ -467,21 +507,37 @@ def _(case, jr, sr, cls):
     return cls == "b" and re.search(r"Expected \\?'\]\\?' after index\. Got \\?',\\?' \(comma\)", SE(sr)) is not None
 
 
-@rule("loop-set-scope", "a `set` in a loop body keeps its value in the next iteration; Jinja2 starts each iteration with the outer value", "harness:loop-other")
+GLOBAL_FUNCTIONS = r"range|lipsum|dict|cycler|joiner|namespace|raise_exception|strftime_now"
+
+
+@rule("callable-str", "a global function used as a value converts to [Function]; Jinja2 converts it to its Python repr, which can include an address", "accepted artifact")
 def _(case, jr, sr, cls):
-    return re.search(r"\{%-?\s*for\b(?:(?!\{%-?\s*endfor).)*?\{%-?\s*set\s+(\w+)\s*=(?:(?!%\}).)*\b\1\b", T(case), re.S) is not None
+    template = re.sub(STR, "S", T(case))
+    if cls != "a":
+        return False
+    for m in re.finditer(rf"(?<![\w.|])({GLOBAL_FUNCTIONS})\b(?!\s*[(=])", template):
+        # Skip a name that the template binds, such as a loop variable or a macro argument.
+        name = m[1]
+        if not re.search(rf"\{{%-?\s*(?:(?:set|for)\s+(?:[\w\s,]*[\s,])?{name}\s*(?:,|=|in\b|-?%\}})"
+                         rf"|macro\s+\w+\s*\([^)]*(?<![\w.]){name}\b)", template):
+            return True
+    return False
 
 
-@rule("split-ws-index", "str.split() without arguments doesn't split on newlines or tabs, so a later part is undefined", "harness:str-methods")
+# Blocks with their own scope in Jinja2: an `if` block has none, and a `set` block
+# is `{% set name %}`, which the pattern keeps apart from an inline `{% set name = ... %}`.
+SCOPED_BLOCK = (r"\{%-?\s*(?:(for|macro|filter|generation|call)\b.*?|(set)\s+\w+\s*-?)%\}"
+                r"(.*?)\{%-?\s*end(?:\1|\2)\s*-?%\}")
+
+
+@rule("late-set-scope", "a name read in a for, macro, call, filter, generation, or set block and first set after the block is undefined in Jinja2's block; swift-jinja reads the context value", "new (minor)")
 def _(case, jr, sr, cls):
-    return cls == "b" and re.search(r"\.split\(\s*\)\[\s*-?[1-9]", T(case)) is not None
-
-
-@rule("sort-none", "sort raises when it compares none with none", "new (minor)")
-def _(case, jr, sr, cls):
-    return cls == "b" and "sort" in T(case) and "Cannot compare values of different types (None and None)" in SE(sr)
-
-
-@rule("sort-undefined", "sort raises when it compares undefined values, which Jinja2 treats as equal", "new (previously hidden by list-of-dict)")
-def _(case, jr, sr, cls):
-    return cls == "b" and "Cannot compare values of different types ( and )" in SE(sr) and re.search(r"\|sort\b", T(case)) is not None
+    template = T(case)
+    first_set = {}
+    for m in re.finditer(r"\{%-?\s*set\s+(\w+)\s*(?:=|-?%\})", template):
+        first_set.setdefault(m[1], m.start())
+    for block in re.finditer(SCOPED_BLOCK, template, re.S):
+        for name, position in first_set.items():
+            if block.end() <= position and re.search(rf"(?<![\w.]){name}\b", re.sub(STR, "S", block[3])):
+                return True
+    return False

@@ -177,6 +177,7 @@ struct TestsTests {
     func iterableWithUndefinedValue() throws {
         let result = try Tests.iterable([.undefined], kwargs: [:], env: env)
         #expect(result == true)
+        #expect(try Tests.iterable([.null], kwargs: [:], env: env) == false)
     }
 
     @Test("iterable test with empty values")
@@ -301,6 +302,8 @@ struct TestsTests {
         #expect(try Tests.divisibleby([.boolean(true), .int(1)], kwargs: [:], env: env))
         #expect(try Tests.divisibleby([.int(4), .boolean(true)], kwargs: [:], env: env))
         #expect(try Tests.divisibleby([.boolean(false), .double(2.0)], kwargs: [:], env: env))
+        #expect(try Tests.divisibleby([.double(2.0), .boolean(true)], kwargs: [:], env: env))
+        #expect(try !Tests.divisibleby([.boolean(true), .double(2.0)], kwargs: [:], env: env))
         #expect(try !Tests.divisibleby([.int(4), .boolean(false)], kwargs: [:], env: env))
     }
 

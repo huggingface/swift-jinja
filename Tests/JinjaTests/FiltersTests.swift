@@ -487,6 +487,40 @@ struct FiltersTests {
         #expect(result == expected)
     }
 
+    // Expected strings were rendered with jinja2 3.1.6,
+    // which sorts values with Python's ordering, not by their string forms.
+    @Test(
+        "dictsort filter sorts by value with Python ordering",
+        arguments: [
+            (
+                "{{ d|dictsort(by='value')|map('first')|join(',') }}", ["10": 255, "name": 3.0, "Alpha": 100],
+                "name,Alpha,10"
+            ),
+            ("{{ d|dictsort(by='value')|map('first')|join(',') }}", ["Alpha": -2.5, "role": -1], "Alpha,role"),
+            ("{{ d|dictsort(by='value')|map('first')|join(',') }}", ["a": "b", "b": "A", "c": "C"], "b,a,c"),
+            ("{{ d|dictsort(true, 'value')|map('first')|join(',') }}", ["a": "b", "b": "A", "c": "C"], "b,c,a"),
+            ("{{ d|dictsort(by='value', reverse=true)|map('first')|join(',') }}", ["a": 1, "b": 2, "c": 1], "b,a,c"),
+            ("{{ d|dictsort(by='value')|map('first')|join(',') }}", ["a": true, "b": 0.5, "c": false], "c,b,a"),
+        ] as [(String, Value, String)]
+    )
+    func dictsortByValue(template: String, dict: Value, expected: String) throws {
+        #expect(try Template(template).render(["d": dict]) == expected)
+    }
+
+    @Test(
+        "dictsort filter raises for unorderable values and an invalid by",
+        arguments: [
+            ("{{ d|dictsort(by='value') }}", ["a": "x", "b": 1]),
+            ("{{ d|dictsort(by='other') }}", ["a": 1]),
+            ("{{ d|dictsort(by=1) }}", ["a": 1]),
+        ] as [(String, Value)]
+    )
+    func dictsortErrors(template: String, dict: Value) throws {
+        #expect(throws: JinjaError.self) {
+            try Template(template).render(["d": dict])
+        }
+    }
+
     @Test("pprint filter")
     func pprintFilter() throws {
         let dict = Value.object(["name": .string("test"), "value": .int(42)])
@@ -1278,14 +1312,63 @@ struct FiltersTests {
         #expect(result == .array([.int(3), .int(2), .int(1)]))
     }
 
-    @Test("sort filter with empty attribute")
+    // Jinja2 looks up the empty attribute, so every key is undefined and equal.
+    @Test("sort filter with empty attribute keeps the order")
     func sortFilterEmptyAttribute() throws {
         let result = try Filters.sort(
             [.array([.int(3), .int(1), .int(2)]), .boolean(false), .boolean(false), .string("")],
             kwargs: [:],
             env: env
         )
-        #expect(result == .array([.int(1), .int(2), .int(3)]))
+        #expect(result == .array([.int(3), .int(1), .int(2)]))
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6.
+    // Its sort keys are lists, which compare equal values with == before <.
+    @Test(
+        "sort filter matches Jinja2's attribute keys and ordering",
+        arguments: [
+            ("{{ l|sort(attribute='') }}", [3, 1, 2], "[3, 1, 2]"),
+            ("{{ l|sort(attribute='') }}", [[:], nil], "[{}, None]"),
+            ("{% for x in l|sort(attribute='') %}{% endfor %}", [[], 1], ""),
+            (
+                "{{ l|sort(attribute='a.b')|map(attribute='i')|join }}",
+                [["a": ["b": 2], "i": 1], ["a": ["b": 1], "i": 2]], "21"
+            ),
+            ("{{ l|sort(attribute='1')|map('first')|join }}", [["x", 2], ["y", 1]], "yx"),
+            ("{{ l|sort(attribute=1)|map('first')|join }}", [["x", 2], ["y", 1]], "yx"),
+            (
+                "{{ l|sort(attribute='a, b')|map(attribute='i')|join }}",
+                [["a": 1, "b": 2, " b": 1, "i": 1], ["a": 1, "b": 1, " b": 2, "i": 2]], "12"
+            ),
+            (
+                "{{ l|sort(reverse=true, attribute='a')|map(attribute='i')|join }}",
+                [["a": 1, "i": 1], ["a": 1, "i": 2], ["a": 0, "i": 3]], "123"
+            ),
+            ("{{ l|sort(attribute='x')|map(attribute='i')|join }}", [["i": 1], ["i": 2]], "12"),
+            ("{{ l|sort }}", [nil, nil], "[None, None]"),
+            ("{{ l|sort }}", [[1, 2], [1, 1], [1]], "[[1], [1, 1], [1, 2]]"),
+            ("{{ l|sort }}", [[:], [:]], "[{}, {}]"),
+            ("{{ l|sort }}", [["B"], ["a"]], "[['B'], ['a']]"),
+            ("{{ l|sort }}", [true, 0.5, 0], "[0, 0.5, True]"),
+        ] as [(String, Value, String)]
+    )
+    func sortMatchesJinja2(template: String, items: Value, expected: String) throws {
+        #expect(try Template(template).render(["l": items]) == expected)
+    }
+
+    @Test(
+        "sort filter raises when Jinja2 can't order the keys",
+        arguments: [
+            ("{{ l|sort(attribute='x.y') }}", [["i": 1], ["i": 2]]),
+            ("{{ l|sort(attribute='x') }}", [["i": 1], ["x": 2]]),
+            ("{{ l|sort }}", [["a": 1], [:]]),
+        ] as [(String, Value)]
+    )
+    func sortErrors(template: String, items: Value) throws {
+        #expect(throws: JinjaError.self) {
+            try Template(template).render(["l": items])
+        }
     }
 
     @Test("groupby filter with non-array")
@@ -1652,10 +1735,14 @@ struct FiltersTests {
         }
     }
 
-    @Test("striptags filter with non-string")
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test("striptags filter converts a non-string to a string")
     func striptagsFilterNonString() throws {
-        let result = try Filters.striptags([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        let template = try Template(
+            "{{ (0|striptags).split() }}|{{ 42|striptags }}|{{ none|striptags }}|{{ 1.5|striptags }}"
+                + "|{{ true|striptags }}|{{ [1, '<b>']|striptags }}|{{ missing|striptags }}"
+        )
+        #expect(try template.render([:]) == "['0']|42|None|1.5|True|[1, '']|")
     }
 
     @Test("format filter with %s specifiers")

@@ -482,15 +482,20 @@ enum Interpreter {
                 }
             }
 
-            let childEnv = Environment(parent: env)
             var index = 0
             var previtem = Value.undefined
+            // Like Jinja2, the `else` block runs unless an iteration reaches the end of the body,
+            // so an iteration that ends with `break` or `continue` doesn't count.
+            var completedIteration = false
             for item in items {
                 if testEachItem, let test = test {
                     try bindLoopVariables(loopVar, to: item, in: testEnv)
                     if !(try evaluateExpression(test, env: testEnv).isTruthy) { continue }
                 }
 
+                // Like Jinja2, each iteration starts with the outer values,
+                // so an assignment in the body doesn't carry into the next iteration.
+                let childEnv = Environment(parent: env)
                 try bindLoopVariables(loopVar, to: item, in: childEnv)
                 childEnv["loop"] = makeLoopObject(
                     index: index,
@@ -501,6 +506,7 @@ enum Interpreter {
                 previtem = item
 
                 var shouldBreak = false
+                var shouldContinue = false
                 for node in body {
                     do {
                         try interpretNode(node, env: childEnv, into: &buffer)
@@ -508,15 +514,19 @@ enum Interpreter {
                         shouldBreak = true
                         break
                     } catch ControlFlow.continue {
+                        shouldContinue = true
                         break  // Break from inner loop (current iteration)
                     }
                 }
                 if shouldBreak { break }
+                if !shouldContinue { completedIteration = true }
             }
 
-            if index == 0 {
+            if !completedIteration {
+                // Like Jinja2, assignments in the `else` block stay local to the loop.
+                let elseEnv = Environment(parent: env)
                 for node in elseBody {
-                    try interpretNode(node, env: env, into: &buffer)
+                    try interpretNode(node, env: elseEnv, into: &buffer)
                 }
             }
 
@@ -525,8 +535,9 @@ enum Interpreter {
                 let evaluatedValue = try evaluateExpression(valueExpr, env: env)
                 try assign(target: target, value: evaluatedValue, env: env)
             } else {
+                // Like Jinja2, assignments in the block body stay local to the block.
                 var bodyBuffer = ""
-                try interpret(body, env: env, into: &bodyBuffer)
+                try interpret(body, env: Environment(parent: env), into: &bodyBuffer)
                 let renderedBody = bodyBuffer
                 let valueToAssign = Value.string(renderedBody)
                 try assign(target: target, value: valueToAssign, env: env)
@@ -600,8 +611,9 @@ enum Interpreter {
             }
 
         case let .filter(filterExpr, body):
+            // Like Jinja2, assignments in the block body stay local to the block.
             var bodyBuffer = ""
-            try interpret(body, env: env, into: &bodyBuffer)
+            try interpret(body, env: Environment(parent: env), into: &bodyBuffer)
             let renderedBody = bodyBuffer
 
             if case let .filter(_, name, args, _) = filterExpr {
@@ -623,7 +635,9 @@ enum Interpreter {
             }
 
         case let .generation(body):
-            try interpret(body, env: env, into: &buffer)
+            // transformers renders the body as a call block,
+            // so assignments in the body stay local to it.
+            try interpret(body, env: Environment(parent: env), into: &buffer)
 
         case .break:
             throw ControlFlow.break
@@ -639,8 +653,9 @@ enum Interpreter {
                 let evaluatedValue = try evaluateExpression(valueExpr, env: env)
                 try assign(target: target, value: evaluatedValue, env: env)
             } else {
+                // Like Jinja2, assignments in the block body stay local to the block.
                 var bodyBuffer = ""
-                try interpret(body, env: env, into: &bodyBuffer)
+                try interpret(body, env: Environment(parent: env), into: &bodyBuffer)
                 let renderedBody = bodyBuffer
                 let valueToAssign = Value.string(renderedBody)
                 try assign(target: target, value: valueToAssign, env: env)
