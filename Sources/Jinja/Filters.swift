@@ -1705,9 +1705,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard case let .string(str) = args.first else {
-            return .string("")
-        }
+        let value = args.first ?? .undefined
 
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
@@ -1749,10 +1747,32 @@ public enum Filters {
             throw JinjaError.runtime("expected length >= \(end.count), got \(length)")
         }
 
-        // Both are nonnegative, so an overflow means that the string fits.
+        // Jinja2 only asks for the value's `len()`,
+        // so it returns a list or dictionary that is short enough unchanged.
+        let count: Int
+        switch value {
+        case let .string(str):
+            count = str.count
+        case let .array(items):
+            count = items.count
+        case let .object(dict):
+            try Namespace.requireMapping(dict)
+            count = dict.count
+        case .undefined:
+            count = 0
+        default:
+            throw JinjaError.runtime("truncate filter requires a value with a length")
+        }
+
+        // Both are nonnegative, so an overflow means that the value fits.
         let (maximumLength, overflow) = length.addingReportingOverflow(leeway)
-        if overflow || str.count <= maximumLength {
-            return .string(str)
+        if overflow || count <= maximumLength {
+            return value
+        }
+
+        // Jinja2 can't cut a list or dictionary and add `end` to it.
+        guard case let .string(str) = value else {
+            throw JinjaError.runtime("truncate filter can only shorten a string")
         }
 
         if killwords {

@@ -2475,10 +2475,38 @@ struct FiltersTests {
         #expect(result == .int(0))
     }
 
-    @Test("truncate filter with non-string")
-    func truncateFilterNonString() throws {
-        let result = try Filters.truncate([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test("truncate filter returns a short list or dictionary unchanged")
+    func truncateFilterShortCollection() throws {
+        let template = try Template(
+            "{{ ['a']|truncate(16) }}|{{ {'a': 1}|truncate }}|{{ [[]]|truncate(3)|length }}"
+                + "|{{ missing|truncate }}|{{ missing|truncate is undefined }}"
+                + "|{{ [1, 2, 3]|truncate(3, leeway=0) }}"
+                + "|{% if not s.split('\\n')|truncate(16) %}{{ [][0].values() }}{% endif %}"
+        )
+        #expect(
+            try template.render(["s": "😀"])
+                == "['a']|{'a': 1}|1||True|[1, 2, 3]|"
+        )
+    }
+
+    // Jinja2 raises an error for each of these.
+    @Test(
+        "truncate filter throws for a value it can't measure or shorten",
+        arguments: [
+            "42|truncate",
+            "1.5|truncate",
+            "none|truncate",
+            "true|truncate",
+            "namespace(a=1)|truncate",
+            "[1, 2, 3, 4]|truncate(3, leeway=0)",
+            "[1, 2, 3, 4]|truncate(3, true, leeway=0)",
+            "{'a': 1, 'b': 2}|truncate(0, end='', leeway=0)",
+        ]
+    )
+    func truncateFilterRejectsNonString(expression: String) throws {
+        let template = try Template("{{ \(expression) }}")
+        #expect(throws: JinjaError.self) { try template.render([:]) }
     }
 
     @Test("truncate filter killwords")
