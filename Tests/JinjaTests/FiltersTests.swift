@@ -2277,7 +2277,73 @@ struct FiltersTests {
     @Test("round filter with int input")
     func roundFilterIntInput() throws {
         let result = try Filters.round([.int(3)], kwargs: [:], env: env)
-        #expect(result == .double(3.0))
+        #expect(result == .int(3))
+    }
+
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test(
+        "round filter rounds as Python does",
+        arguments: [
+            // A tie goes to the even digit.
+            ("0.5|round", "0.0"),
+            ("1.5|round", "2.0"),
+            ("2.5|round", "2.0"),
+            ("(-2.5)|round", "-2.0"),
+            ("(-0.5)|round", "-0.0"),
+            ("0.125|round(2)", "0.12"),
+            ("0.375|round(2)", "0.38"),
+            // The exact value of the number decides, so these aren't ties.
+            ("2.675|round(2)", "2.67"),
+            ("0.15|round(1)", "0.1"),
+            ("1.2345|round(2)", "1.23"),
+            ("2.5|round(400)", "2.5"),
+            ("5.0|round(-1)", "0.0"),
+            ("(-5.0)|round(-1)", "-0.0"),
+            ("15.0|round(-1)", "20.0"),
+            ("50.1|round(-2)", "100.0"),
+            ("1234.5|round(-2)", "1200.0"),
+            ("1234.5|round(-400)", "0.0"),
+            // An integer stays an integer.
+            ("3|round", "3"),
+            ("3|round(2)", "3"),
+            ("true|round", "1"),
+            ("25|round(-1)", "20"),
+            ("35|round(-1)", "40"),
+            ("(-25)|round(-1)", "-20"),
+            ("(-60)|round(-2)", "-100"),
+            ("9007199254740993|round", "9007199254740993"),
+            ("(-9223372036854775807 - 1)|round", "-9223372036854775808"),
+            ("4999999999999999999|round(-19)", "0"),
+            ("9223372036854775807|round(-400)", "0"),
+            // The other methods always give a floating-point number.
+            ("3|round(0, 'ceil')", "3.0"),
+            ("2.5|round(0, 'floor')", "2.0"),
+            ("(-0.5)|round(0, 'ceil')", "0.0"),
+            ("(-0.0)|round(1, 'floor')", "0.0"),
+        ]
+    )
+    func roundFilterMatchesPython(expression: String, expected: String) throws {
+        let template = try Template("{{ \(expression) }}")
+        #expect(try template.render([:]) == expected)
+    }
+
+    @Test("round filter throws when the result is too large")
+    func roundFilterOverflow() throws {
+        // Jinja2 gives 9223372036854775810.
+        #expect(throws: JinjaError.self) {
+            try Template("{{ 9223372036854775807|round(-1) }}").render([:])
+        }
+        // Jinja2 raises OverflowError.
+        #expect(throws: JinjaError.self) {
+            try Template("{{ 1.7e308|round(-308) }}").render([:])
+        }
+    }
+
+    // Jinja2 doesn't evaluate the right operand, because 0.5 rounds to 0.0.
+    @Test("round filter result short-circuits a condition")
+    func roundFilterShortCircuit() throws {
+        let template = try Template("{{ 0.5|round and ['a'][0].keys()|list }}")
+        #expect(try template.render([:]) == "0.0")
     }
 
     @Test("round filter with non-numeric returns value")

@@ -354,11 +354,6 @@ def _(case, jr, sr, cls):
     return cls == "a" and re.search(r"\de\+1[0-5]\b", SO(sr) or "") is not None
 
 
-@rule("round", "round() rounds half away from zero and returns a float for ints", "harness:filters")
-def _(case, jr, sr, cls):
-    return cls == "a" and "|round" in T(case)
-
-
 @rule("pprint", "pprint uses JSON formatting", "harness:filters")
 def _(case, jr, sr, cls):
     return "|pprint" in T(case)

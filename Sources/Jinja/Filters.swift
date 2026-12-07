@@ -1439,16 +1439,6 @@ public enum Filters {
             defaults: ["precision": .int(0), "method": .string("common")]
         )
 
-        let number: Double
-        switch value {
-        case let .int(intValue):
-            number = Double(intValue)
-        case let .double(doubleValue):
-            number = doubleValue
-        default:
-            return value  // Or throw error
-        }
-
         let precision: Int
         if case let .int(p) = arguments["precision"]! {
             precision = p
@@ -1463,15 +1453,31 @@ public enum Filters {
             method = "common"
         }
 
-        if method == "common" {
+        let number: Double
+        switch value.booleanAsInt {
+        case let .int(intValue):
+            // Like Python's `round`, rounding an integer gives an integer.
+            if method == "common" {
+                return .int(try pythonRound(intValue, precision: precision))
+            }
+            number = Double(intValue)
+        case let .double(doubleValue):
+            if method == "common" {
+                return .double(try pythonRound(doubleValue, precision: precision))
+            }
+            number = doubleValue
+        default:
+            return value  // Or throw error
+        }
+
+        // Python's `ceil` and `floor` return an integer, which has no negative zero,
+        // so add positive zero to clear the sign.
+        if method == "ceil" {
             let divisor = pow(10.0, Double(precision))
-            return .double((number * divisor).rounded() / divisor)
-        } else if method == "ceil" {
-            let divisor = pow(10.0, Double(precision))
-            return .double(ceil(number * divisor) / divisor)
+            return .double((ceil(number * divisor) + 0.0) / divisor)
         } else if method == "floor" {
             let divisor = pow(10.0, Double(precision))
-            return .double(floor(number * divisor) / divisor)
+            return .double((floor(number * divisor) + 0.0) / divisor)
         }
         return .double(number)
     }

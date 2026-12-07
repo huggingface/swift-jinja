@@ -46,6 +46,8 @@ class FixedDifferenceTests(unittest.TestCase):
         self.assertIsNone(self.label("{{ 5|striptags }}", "5", ""))
         self.assertIsNone(self.label("{{ 5|e }}", "5", ""))
         self.assertIsNone(self.label("{{ [5]|e|length }}", "3", "0"))
+        self.assertIsNone(self.label("{{ 2.5|round }}", "2.0", "3.0"))
+        self.assertIsNone(self.label("{{ 3|round }}", "3", "3.0"))
 
     def test_flag_length_after_a_rule_trigger_is_unlabeled(self):
         # Only the flag's length differs: Jinja2 counts two code points, swift-jinja one character.
