@@ -334,9 +334,9 @@ def _(case, jr, sr, cls):
     return cls == "b" and "Got \\'if\\' (if)" in SE(sr) or cls == "b" and "Got \'if\' (if)" in SE(sr)
 
 
-@rule("str-filter-coercion", "string filters return '' for non-strings instead of filtering str(value) (e, escape, urlencode, indent, wordwrap, truncate, center, safe)", "new")
+@rule("str-filter-coercion", "string filters return '' for non-strings instead of filtering str(value) (urlencode, indent, wordwrap, truncate, center, safe)", "new")
 def _(case, jr, sr, cls):
-    return cls == "a" and SO(sr) == "" and JO(jr) != "" and re.search(r"\|(e|escape|forceescape|urlencode|indent|wordwrap|truncate|center|trim|capitalize|title|upper|lower|replace|safe)\b", T(case)) is not None
+    return cls == "a" and SO(sr) == "" and JO(jr) != "" and re.search(r"\|(urlencode|indent|wordwrap|truncate|center|trim|capitalize|title|upper|lower|replace|safe)\b", T(case)) is not None
 
 
 @rule("floordiv-float", "`//` with a float operand returns an int", "harness:operators")

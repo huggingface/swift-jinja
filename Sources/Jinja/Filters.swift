@@ -700,10 +700,6 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard case let .string(str) = args.first else {
-            return .string("")
-        }
-
         _ = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
@@ -711,14 +707,9 @@ public enum Filters {
             defaults: [:]
         )
 
-        let escaped =
-            str
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&#34;")
-            .replacingOccurrences(of: "'", with: "&#39;")
-        return .string(escaped)
+        // Like Jinja2, convert the value to a string first,
+        // so a list is escaped as its repr.
+        return .string(htmlEscape(softString(args.first)))
     }
 
     /// Marks a string as safe (no-op for basic implementation).

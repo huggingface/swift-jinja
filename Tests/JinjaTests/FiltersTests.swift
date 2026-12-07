@@ -1714,10 +1714,23 @@ struct FiltersTests {
         }
     }
 
-    @Test("forceescape filter with non-string")
-    func forceescapeFilterNonString() throws {
-        let result = try Filters.forceescape([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test("escape filters convert a non-string to a string", arguments: ["e", "escape", "forceescape"])
+    func escapeFiltersNonString(filter: String) throws {
+        let template = try Template(
+            "{{ 42|F }}|{{ 1.5|F }}|{{ none|F }}|{{ true|F }}|{{ missing|F }}|{{ ['<']|F }}|{{ {'a': 1}|F }}"
+                .replacingOccurrences(of: "|F", with: "|\(filter)")
+        )
+        #expect(
+            try template.render([:])
+                == "42|1.5|None|True||[&#39;&lt;&#39;]|{&#39;a&#39;: 1}"
+        )
+    }
+
+    @Test("escape filter gives a non-string the length of its escaped string")
+    func escapeFilterNonStringLength() throws {
+        let template = try Template("{{ '3.5'.split('\\n')|e|length }}")
+        #expect(try template.render([:]) == "15")
     }
 
     @Test("safe filter returns input")
