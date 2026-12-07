@@ -440,6 +440,17 @@ def _markup_sum_hidden(case, filters):
     return any(re.search(plus, text) is not None for text in iterables + groups)
 
 
+@rule("markup-escape", "escape leaves the Markup that another escape (or tojson in the default environment) returns unchanged; swift-jinja has no Markup type, so it escapes the string again", "accepted artifact")
+def _(case, jr, sr, cls):
+    # One tag must escape the Markup value, and swift-jinja's output must differ only by more escaping.
+    # forceescape escapes a Markup value in Jinja2 too.
+    filters = "tojson|e|escape|forceescape" if case["mode"] == "default" else "e|escape|forceescape"
+    tags = re.findall(r"\{\{.*?\}\}|\{%.*?%\}", T(case), flags=re.S)
+    if cls != "a" or not any(re.search(rf"\|({filters})\b.*\|(e|escape)\b", CODE(tag), re.S) for tag in tags):
+        return False
+    return len(SO(sr)) > len(JO(jr)) and _unescape(JO(jr)) == _unescape(SO(sr))
+
+
 def _has_plus(case):
     tags = re.findall(r"\{\{.*?\}\}|\{%.*?%\}", T(case), flags=re.S)
     return any("+" in re.sub(STR, "", tag) for tag in tags)
