@@ -2350,15 +2350,24 @@ struct FiltersTests {
         }
     }
 
-    @Test("round filter throws when the result is too large")
-    func roundFilterOverflow() throws {
-        // Jinja2 gives 9223372036854775810.
-        #expect(throws: JinjaError.self) {
-            try Template("{{ 9223372036854775807|round(-1) }}").render([:])
-        }
-        // Jinja2 raises OverflowError.
-        #expect(throws: JinjaError.self) {
-            try Template("{{ 1.7e308|round(-308) }}").render([:])
+    @Test(
+        "round filter throws when the result is too large",
+        arguments: [
+            // Jinja2 gives 9223372036854775810.
+            (Value.int(.max), -1, "Integer overflow in round(9223372036854775807, -1)"),
+            // Jinja2 raises OverflowError.
+            (Value.double(1.7e308), -308, "Rounded value is too large in round(1.7e+308, -308)"),
+            (Value.double(-1.7e308), -308, "Rounded value is too large in round(-1.7e+308, -308)"),
+        ]
+    )
+    func roundFilterOverflow(number: Value, precision: Int, expected: String) throws {
+        // The lexer doesn't accept 1.7e308, so pass the numbers in the context.
+        let template = try Template("{{ x|round(precision) }}")
+        do {
+            let rendered = try template.render(["x": number, "precision": .int(precision)])
+            Issue.record("Expected a runtime error; rendered \(rendered)")
+        } catch JinjaError.runtime(let message) {
+            #expect(message == expected)
         }
     }
 
