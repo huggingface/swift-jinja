@@ -334,9 +334,9 @@ def _(case, jr, sr, cls):
     return cls == "b" and "Got \\'if\\' (if)" in SE(sr) or cls == "b" and "Got \'if\' (if)" in SE(sr)
 
 
-@rule("str-filter-coercion", "string filters return '' for non-strings instead of filtering str(value) (e, escape, urlencode, indent, wordwrap, truncate, center, safe)", "new")
+@rule("str-filter-coercion", "string filters return '' for non-strings instead of filtering str(value) (urlencode, indent, wordwrap, center, safe)", "new")
 def _(case, jr, sr, cls):
-    return cls == "a" and SO(sr) == "" and JO(jr) != "" and re.search(r"\|(e|escape|forceescape|urlencode|indent|wordwrap|truncate|center|trim|capitalize|title|upper|lower|replace|safe)\b", T(case)) is not None
+    return cls == "a" and SO(sr) == "" and JO(jr) != "" and re.search(r"\|(urlencode|indent|wordwrap|center|trim|capitalize|title|upper|lower|replace|safe)\b", T(case)) is not None
 
 
 @rule("floordiv-float", "`//` with a float operand returns an int", "harness:operators")
@@ -352,11 +352,6 @@ def _(case, jr, sr, cls):
 @rule("float-repr", "a float between 2**53 and 1e16 prints in exponent form ({{ x }} uses Swift's description, not Python's repr)", "new")
 def _(case, jr, sr, cls):
     return cls == "a" and re.search(r"\de\+1[0-5]\b", SO(sr) or "") is not None
-
-
-@rule("round", "round() rounds half away from zero and returns a float for ints", "harness:filters")
-def _(case, jr, sr, cls):
-    return cls == "a" and "|round" in T(case)
 
 
 @rule("pprint", "pprint uses JSON formatting", "harness:filters")
@@ -443,6 +438,80 @@ def _markup_sum_hidden(case, filters):
     iterables = [m[1] for m in re.finditer(r"\{%-?\s*for\b.*?\bin\b(.*?)-?%\}", template, re.S)]
     groups = [m[0] for m in re.finditer(r"\((?:[^()]|\([^()]*\))*\)\s*(?=\|(?:length|count|list)\b|\[)", template)]
     return any(re.search(plus, text) is not None for text in iterables + groups)
+
+
+# Filters and string methods that return Markup when their input is Markup.
+MARKUP_FILTERS = {"capitalize", "center", "d", "default", "indent", "last", "lower", "reverse", "string", "trim",
+                  "truncate", "upper"}
+MARKUP_METHODS = {"capitalize", "lower", "lstrip", "replace", "rstrip", "split", "strip", "title", "upper"}
+
+
+def _opening(code, end):
+    """The position of the bracket that the bracket at code[end - 1] closes, or -1."""
+    depth = 0
+    for i in range(end - 1, -1, -1):
+        depth += (code[i] in ")]}") - (code[i] in "([{")
+        if depth == 0:
+            return i
+    return -1
+
+
+def _operand_start(code, end):
+    """Where the operand that ends at `end` starts: a name, literal, or group
+    with the filters, calls, attributes, and subscripts that follow it, such as `(a|f)[0].g(b)`."""
+    i = end
+    while i > 0:
+        if code[i - 1] in ")]}":
+            opening = _opening(code, i)
+            if opening < 0:
+                break
+            i = opening
+        elif re.match(r"[\w.|]", code[i - 1]):
+            i -= 1
+        else:
+            break
+    return i
+
+
+def _is_markup(operand, sources):
+    """Whether an operand's value is the result of one of the `sources` filters,
+    passed on only through subscripts and through filters and methods that keep Markup."""
+    while operand:
+        head = operand
+        if operand[-1] in ")]":
+            head = operand[:max(_opening(operand, len(operand)), 0)]
+        if operand[-1] == "]":
+            operand = head
+            continue
+        if operand[-1] == ")" and not head:
+            # A group passes on its value if it holds one operand, without an operator.
+            operand = operand[1:-1].strip()
+            if _operand_start(operand, len(operand)) > 0:
+                return False
+            continue
+        last = re.search(r"([|.])(\w+)$", head)
+        if last is None:
+            return False
+        kind, name = last.groups()
+        if kind == "|" and name in sources:
+            return True
+        keeps = name in MARKUP_FILTERS if kind == "|" else name in MARKUP_METHODS and head != operand
+        if not keeps:
+            return False
+        operand = head[:last.start()]
+    return False
+
+
+@rule("markup-escape", "escape leaves the Markup that another escape (or tojson in the default environment) returns unchanged; swift-jinja has no Markup type, so it escapes the string again", "accepted artifact")
+def _(case, jr, sr, cls):
+    # swift-jinja's output must differ only by more escaping.
+    if cls != "a" or len(SO(sr)) <= len(JO(jr)) or _unescape(JO(jr)) != _unescape(SO(sr)):
+        return False
+    # An escape must take the Markup as its operand; forceescape escapes Markup in Jinja2 too.
+    sources = {"e", "escape", "forceescape"} | ({"tojson"} if case["mode"] == "default" else set())
+    code = re.sub(r"\s*\|\s*", "|", CODE(T(case)))
+    return any(_is_markup(code[_operand_start(code, m.start()):m.start()], sources)
+               for m in re.finditer(r"\|(?:e|escape)\b", code))
 
 
 def _has_plus(case):

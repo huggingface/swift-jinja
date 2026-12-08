@@ -44,6 +44,11 @@ class FixedDifferenceTests(unittest.TestCase):
         self.assertIsNone(self.label("{{ 2 in ['a', 2] }}", "True",
                                     'JinjaError: runtime("Cannot compare values of different types (a and 2)")', cls="b"))
         self.assertIsNone(self.label("{{ 5|striptags }}", "5", ""))
+        self.assertIsNone(self.label("{{ 5|e }}", "5", ""))
+        self.assertIsNone(self.label("{{ [5]|e|length }}", "3", "0"))
+        self.assertIsNone(self.label("{{ 2.5|round }}", "2.0", "3.0"))
+        self.assertIsNone(self.label("{{ 3|round }}", "3", "3.0"))
+        self.assertFalse(self.matches("str-filter-coercion", "{{ [1]|truncate }}", "[1]", ""))
 
     def test_flag_length_after_a_rule_trigger_is_unlabeled(self):
         # Only the flag's length differs: Jinja2 counts two code points, swift-jinja one character.
@@ -133,6 +138,44 @@ class FixedDifferenceTests(unittest.TestCase):
         ]:
             with self.subTest(template=template):
                 self.assertTrue(self.matches("markup-concat", template, jinja, swift))
+
+    def test_escaped_markup_is_labeled(self):
+        for template, jinja, swift in [
+            ("{{ ''|tojson|e }}", '""', "&#34;&#34;"),
+            ("{{ l1|tojson(indent=2)|escape }}", '["a"]', "[&#34;a&#34;]"),
+            ("{{ (s1|tojson)[:2]|e }}", '"a', "&#34;a"),
+            ("{{ '<'|e|e }}", "&lt;", "&amp;lt;"),
+            ("{{ '<'|forceescape|e }}", "&lt;", "&amp;lt;"),
+            ("{{ '<' | e | e }}", "&lt;", "&amp;lt;"),
+            ("{{ ('<'|e).strip()|e }}", "&lt;", "&amp;lt;"),
+            ("{{ ('<'|e|upper).split(x)[0]|e }}", "&LT;", "&amp;LT;"),
+            ("{% set y = x ~ ('<'|e)|e %}{{ y }}", "&lt;", "&amp;lt;"),
+        ]:
+            with self.subTest(template=template):
+                self.assertEqual(self.label(template, jinja, swift), "markup-escape")
+
+    def test_other_escaping_differences_are_unlabeled(self):
+        for template, jinja, swift in [
+            ("{{ ''|tojson }}", '""', "&#34;&#34;"),
+            ("{{ ''|tojson|forceescape }}", '""', "&#34;&#34;"),
+            ("{{ 1|tojson }}{{ '\"'|e }}", '1"', "1&#34;"),
+            ("{{ '|tojson' }}{{ '\"'|e }}", '|tojson"', "|tojson&#34;"),
+            ("{{ ''|tojson|e }}", '""', "&#34;a&#34;"),
+            ("{{ '<'|e|e }}", "&amp;lt;", "&lt;"),
+            # The outer escape takes a string that isn't the first filter's result.
+            ("{{ ('<' if '\U0001F1FA\U0001F1F8'|e|length == 2 else '&lt;')|e }}", "&lt;", "&amp;lt;"),
+            ("{{ l1['\U0001F1FA\U0001F1F8'|e|length]|e }}", "&lt;", "&amp;lt;"),
+            ("{{ f('a'|e)|e }}", "&lt;", "&amp;lt;"),
+            ("{{ (x ~ 'a'|e)|e }}", "&lt;", "&amp;lt;"),
+            ("{{ ('a'|e|length)|e ~ y }}", "1&lt;", "1&amp;lt;"),
+            ("{{ 'a'|e ~ y|e }}", "a&lt;", "a&amp;lt;"),
+            ("{{ 'a'|e|striptags|e }}", "&lt;", "&amp;lt;"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, jinja, swift))
+        case = {"template": "{{ ''|tojson|e }}", "context": {}, "mode": "transformers", "options": {}}
+        self.assertIsNone(known.label(case, {"ok": True, "output": '""'},
+                                      {"ok": True, "output": "&#34;&#34;"}, "a"))
 
     def test_tojson_sum_in_transformers_mode_is_unlabeled(self):
         case = {"template": "{% for c in (''|tojson + '<') %}{{ c }},{% endfor %}",

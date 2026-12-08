@@ -1,3 +1,5 @@
+import Foundation
+
 /// Resolves positional and keyword arguments, mimicking Python's argument handling.
 ///
 /// This function takes the arguments passed to a filter and resolves them against a list of
@@ -83,6 +85,94 @@ internal func checkedInt(
         throw JinjaError.runtime("Integer overflow in \(expression())")
     }
     return result.partialValue
+}
+
+/// Returns an integer rounded as Python's `round(number, precision)` does.
+///
+/// A negative precision rounds to a multiple of a power of ten,
+/// with a tie to the even multiple.
+///
+/// - Parameters:
+///   - number: The integer to round.
+///   - precision: The number of decimal digits to keep.
+/// - Returns: The rounded integer.
+/// - Throws: `JinjaError.runtime` if the result overflows.
+internal func pythonRound(_ number: Int, precision: Int) throws -> Int {
+    var unit: UInt = 1
+    var exponent = precision
+    while exponent < 0 {
+        let (next, overflow) = unit.multipliedReportingOverflow(by: 10)
+        // Every `Int` is less than half of a unit that doesn't fit in a `UInt`.
+        guard !overflow else { return 0 }
+        unit = next
+        exponent += 1
+    }
+
+    let (quotient, remainder) = number.magnitude.quotientAndRemainder(dividingBy: unit)
+    let distanceUp = unit - remainder
+    let roundsUp = remainder > distanceUp || (remainder == distanceUp && !quotient.isMultiple(of: 2))
+    let multiple = roundsUp ? quotient + 1 : quotient
+
+    // Round down by subtraction, which can't overflow and keeps `Int.min`.
+    guard roundsUp else { return number - number.signum() * Int(remainder) }
+    let (magnitude, overflow) = multiple.multipliedReportingOverflow(by: unit)
+    guard !overflow, let rounded = Int(exactly: magnitude) else {
+        throw JinjaError.runtime("Integer overflow in round(\(number), \(precision))")
+    }
+    return number < 0 ? -rounded : rounded
+}
+
+/// Returns a floating-point number rounded as Python's `round(number, precision)` does.
+///
+/// The result is the closest number to the exact value of `number`,
+/// with a tie to the even digit,
+/// so `2.5` rounds to `2.0` and `2.675` rounds to `2.67` at two digits.
+///
+/// - Parameters:
+///   - number: The number to round.
+///   - precision: The number of decimal digits to keep.
+/// - Returns: The rounded number.
+/// - Throws: `JinjaError.runtime` if the result overflows.
+internal func pythonRound(_ number: Double, precision: Int) throws -> Double {
+    // Infinity and NaN have no digits to round.
+    guard number.isFinite else { return number }
+
+    if precision == 0 {
+        return number.rounded(.toNearestOrEven)
+    }
+
+    // Multiplying or dividing by a power of ten can round,
+    // so format the number instead, which rounds its exact value.
+    if precision > 0 {
+        // Like CPython, return the number unchanged when the precision
+        // is past the last digit of any `Double`.
+        // A number this large also has no fractional digits.
+        guard precision <= 323, number.magnitude < 0x1p52 else { return number }
+        return Double(String(format: "%.\(precision)f", number)) ?? number
+    }
+
+    // Like CPython, round to zero when the precision is past the first digit of any `Double`.
+    guard precision >= -308 else {
+        return Double(signOf: number, magnitudeOf: 0)
+    }
+    let integer = number.magnitude.rounded(.down)
+    let integerDigits = String(format: "%.0f", integer)
+    let keptDigits = integerDigits.count + precision
+    if keptDigits > 0 {
+        let rounded = Double(String(format: "%.\(keptDigits - 1)e", number)) ?? .infinity
+        guard rounded.isFinite else {
+            throw JinjaError.runtime("Rounded value is too large in round(\(number), \(precision))")
+        }
+        return rounded
+    }
+    // No digits are left, so the result is zero, or one unit for more than half of a unit.
+    // Compare the exact digits, because half of a unit above 1e22 might not be exact as a `Double`.
+    let halfDigits = "5" + String(repeating: "0", count: integerDigits.count - 1)
+    let roundsUp =
+        keptDigits == 0
+        && (integerDigits > halfDigits || (integerDigits == halfDigits && number.magnitude > integer))
+    let unit = Double("1e\(integerDigits.count)") ?? .infinity
+    return Double(signOf: number, magnitudeOf: roundsUp ? unit : 0)
 }
 
 /// The most bytes that a template can allocate at once by repeating one value,

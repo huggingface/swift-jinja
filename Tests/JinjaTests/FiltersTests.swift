@@ -1714,10 +1714,23 @@ struct FiltersTests {
         }
     }
 
-    @Test("forceescape filter with non-string")
-    func forceescapeFilterNonString() throws {
-        let result = try Filters.forceescape([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test("escape filters convert a non-string to a string", arguments: ["e", "escape", "forceescape"])
+    func escapeFiltersNonString(filter: String) throws {
+        let template = try Template(
+            "{{ 42|F }}|{{ 1.5|F }}|{{ none|F }}|{{ true|F }}|{{ missing|F }}|{{ ['<']|F }}|{{ {'a': 1}|F }}"
+                .replacingOccurrences(of: "|F", with: "|\(filter)")
+        )
+        #expect(
+            try template.render([:])
+                == "42|1.5|None|True||[&#39;&lt;&#39;]|{&#39;a&#39;: 1}"
+        )
+    }
+
+    @Test("escape filter gives a non-string the length of its escaped string")
+    func escapeFilterNonStringLength() throws {
+        let template = try Template("{{ '3.5'.split('\\n')|e|length }}")
+        #expect(try template.render([:]) == "15")
     }
 
     @Test("safe filter returns input")
@@ -2264,7 +2277,105 @@ struct FiltersTests {
     @Test("round filter with int input")
     func roundFilterIntInput() throws {
         let result = try Filters.round([.int(3)], kwargs: [:], env: env)
-        #expect(result == .double(3.0))
+        #expect(result == .int(3))
+    }
+
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test(
+        "round filter rounds as Python does",
+        arguments: [
+            // A tie goes to the even digit.
+            ("0.5|round", "0.0"),
+            ("1.5|round", "2.0"),
+            ("2.5|round", "2.0"),
+            ("(-2.5)|round", "-2.0"),
+            ("(-0.5)|round", "-0.0"),
+            ("0.125|round(2)", "0.12"),
+            ("0.375|round(2)", "0.38"),
+            // The exact value of the number decides, so these aren't ties.
+            ("2.675|round(2)", "2.67"),
+            ("0.15|round(1)", "0.1"),
+            ("1.2345|round(2)", "1.23"),
+            ("2.5|round(400)", "2.5"),
+            ("5.0|round(-1)", "0.0"),
+            ("(-5.0)|round(-1)", "-0.0"),
+            ("15.0|round(-1)", "20.0"),
+            ("50.1|round(-2)", "100.0"),
+            ("1234.5|round(-2)", "1200.0"),
+            ("1234.5|round(-400)", "0.0"),
+            // An integer stays an integer.
+            ("3|round", "3"),
+            ("3|round(2)", "3"),
+            ("true|round", "1"),
+            ("25|round(-1)", "20"),
+            ("35|round(-1)", "40"),
+            ("(-25)|round(-1)", "-20"),
+            ("(-60)|round(-2)", "-100"),
+            ("9007199254740993|round", "9007199254740993"),
+            ("(-9223372036854775807 - 1)|round", "-9223372036854775808"),
+            ("4999999999999999999|round(-19)", "0"),
+            ("9223372036854775807|round(-400)", "0"),
+            // The other methods always give a floating-point number.
+            ("3|round(0, 'ceil')", "3.0"),
+            ("2.5|round(0, 'floor')", "2.0"),
+            ("(-0.5)|round(0, 'ceil')", "0.0"),
+            ("(-0.0)|round(1, 'floor')", "0.0"),
+        ]
+    )
+    func roundFilterMatchesPython(expression: String, expected: String) throws {
+        let template = try Template("{{ \(expression) }}")
+        #expect(try template.render([:]) == expected)
+    }
+
+    // The closest `Double` to a decimal midpoint can be above it, below it, or equal to it.
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test(
+        "round filter compares a number with the exact midpoint",
+        arguments: [
+            (5e22, -23, "0.0"),
+            (5e23, -24, "0.0"),
+            (5e23.nextUp, -24, "1e+24"),
+            (5e26, -27, "1e+27"),
+            (5e26.nextDown, -27, "0.0"),
+            (5e26, -28, "0.0"),
+            (50.0, -2, "0.0"),
+            (50.0.nextUp, -2, "100.0"),
+        ]
+    )
+    func roundFilterExactMidpoint(number: Double, precision: Int, expected: String) throws {
+        let template = try Template("{{ x|round(precision) }}")
+        for (x, output) in [(number, expected), (-number, "-" + expected)] {
+            let rendered = try template.render(["x": .double(x), "precision": .int(precision)])
+            #expect(rendered == output)
+        }
+    }
+
+    @Test(
+        "round filter throws when the result is too large",
+        arguments: [
+            // Jinja2 gives 9223372036854775810.
+            (Value.int(.max), -1, "Integer overflow in round(9223372036854775807, -1)"),
+            // Jinja2 raises OverflowError.
+            (Value.double(1.7e308), -308, "Rounded value is too large in round(1.7e+308, -308)"),
+            (Value.double(-1.7e308), -308, "Rounded value is too large in round(-1.7e+308, -308)"),
+        ]
+    )
+    func roundFilterOverflow(number: Value, precision: Int, expected: String) throws {
+        // The lexer doesn't accept 1.7e308, so pass the numbers in the context.
+        let template = try Template("{{ x|round(precision) }}")
+        do {
+            let rendered = try template.render(["x": number, "precision": .int(precision)])
+            Issue.record("Expected a runtime error; rendered \(rendered)")
+        } catch JinjaError.runtime(let message) {
+            #expect(message == expected)
+        }
+    }
+
+    // Jinja2 doesn't evaluate the right operand, because 0.5 rounds to 0.0.
+    @Test("round filter result short-circuits a condition")
+    func roundFilterShortCircuit() throws {
+        let template = try Template("{{ 0.5|round and ['a'][0].keys()|list }}")
+        #expect(try template.render([:]) == "0.0")
     }
 
     @Test("round filter with non-numeric returns value")
@@ -2396,10 +2507,38 @@ struct FiltersTests {
         #expect(result == .int(0))
     }
 
-    @Test("truncate filter with non-string")
-    func truncateFilterNonString() throws {
-        let result = try Filters.truncate([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test("truncate filter returns a short list or dictionary unchanged")
+    func truncateFilterShortCollection() throws {
+        let template = try Template(
+            "{{ ['a']|truncate(16) }}|{{ {'a': 1}|truncate }}|{{ [[]]|truncate(3)|length }}"
+                + "|{{ missing|truncate }}|{{ missing|truncate is undefined }}"
+                + "|{{ [1, 2, 3]|truncate(3, leeway=0) }}"
+                + "|{% if not s.split('\\n')|truncate(16) %}{{ [][0].values() }}{% endif %}"
+        )
+        #expect(
+            try template.render(["s": "😀"])
+                == "['a']|{'a': 1}|1||True|[1, 2, 3]|"
+        )
+    }
+
+    // Jinja2 raises an error for each of these.
+    @Test(
+        "truncate filter throws for a value it can't measure or shorten",
+        arguments: [
+            "42|truncate",
+            "1.5|truncate",
+            "none|truncate",
+            "true|truncate",
+            "namespace(a=1)|truncate",
+            "[1, 2, 3, 4]|truncate(3, leeway=0)",
+            "[1, 2, 3, 4]|truncate(3, true, leeway=0)",
+            "{'a': 1, 'b': 2}|truncate(0, end='', leeway=0)",
+        ]
+    )
+    func truncateFilterRejectsNonString(expression: String) throws {
+        let template = try Template("{{ \(expression) }}")
+        #expect(throws: JinjaError.self) { try template.render([:]) }
     }
 
     @Test("truncate filter killwords")
