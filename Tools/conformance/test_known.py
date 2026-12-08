@@ -146,6 +146,10 @@ class FixedDifferenceTests(unittest.TestCase):
             ("{{ (s1|tojson)[:2]|e }}", '"a', "&#34;a"),
             ("{{ '<'|e|e }}", "&lt;", "&amp;lt;"),
             ("{{ '<'|forceescape|e }}", "&lt;", "&amp;lt;"),
+            ("{{ '<' | e | e }}", "&lt;", "&amp;lt;"),
+            ("{{ ('<'|e).strip()|e }}", "&lt;", "&amp;lt;"),
+            ("{{ ('<'|e|upper).split(x)[0]|e }}", "&LT;", "&amp;LT;"),
+            ("{% set y = x ~ ('<'|e)|e %}{{ y }}", "&lt;", "&amp;lt;"),
         ]:
             with self.subTest(template=template):
                 self.assertEqual(self.label(template, jinja, swift), "markup-escape")
@@ -158,6 +162,14 @@ class FixedDifferenceTests(unittest.TestCase):
             ("{{ '|tojson' }}{{ '\"'|e }}", '|tojson"', "|tojson&#34;"),
             ("{{ ''|tojson|e }}", '""', "&#34;a&#34;"),
             ("{{ '<'|e|e }}", "&amp;lt;", "&lt;"),
+            # The outer escape takes a string that isn't the first filter's result.
+            ("{{ ('<' if '\U0001F1FA\U0001F1F8'|e|length == 2 else '&lt;')|e }}", "&lt;", "&amp;lt;"),
+            ("{{ l1['\U0001F1FA\U0001F1F8'|e|length]|e }}", "&lt;", "&amp;lt;"),
+            ("{{ f('a'|e)|e }}", "&lt;", "&amp;lt;"),
+            ("{{ (x ~ 'a'|e)|e }}", "&lt;", "&amp;lt;"),
+            ("{{ ('a'|e|length)|e ~ y }}", "1&lt;", "1&amp;lt;"),
+            ("{{ 'a'|e ~ y|e }}", "a&lt;", "a&amp;lt;"),
+            ("{{ 'a'|e|striptags|e }}", "&lt;", "&amp;lt;"),
         ]:
             with self.subTest(template=template):
                 self.assertIsNone(self.label(template, jinja, swift))
