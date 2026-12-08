@@ -2327,6 +2327,29 @@ struct FiltersTests {
         #expect(try template.render([:]) == expected)
     }
 
+    // The closest `Double` to a decimal midpoint can be above it, below it, or equal to it.
+    // Expected output was rendered with Jinja2 3.1.6.
+    @Test(
+        "round filter compares a number with the exact midpoint",
+        arguments: [
+            (5e22, -23, "0.0"),
+            (5e23, -24, "0.0"),
+            (5e23.nextUp, -24, "1e+24"),
+            (5e26, -27, "1e+27"),
+            (5e26.nextDown, -27, "0.0"),
+            (5e26, -28, "0.0"),
+            (50.0, -2, "0.0"),
+            (50.0.nextUp, -2, "100.0"),
+        ]
+    )
+    func roundFilterExactMidpoint(number: Double, precision: Int, expected: String) throws {
+        let template = try Template("{{ x|round(precision) }}")
+        for (x, output) in [(number, expected), (-number, "-" + expected)] {
+            let rendered = try template.render(["x": .double(x), "precision": .int(precision)])
+            #expect(rendered == output)
+        }
+    }
+
     @Test("round filter throws when the result is too large")
     func roundFilterOverflow() throws {
         // Jinja2 gives 9223372036854775810.

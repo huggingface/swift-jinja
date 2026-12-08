@@ -155,8 +155,9 @@ internal func pythonRound(_ number: Double, precision: Int) throws -> Double {
     guard precision >= -308 else {
         return Double(signOf: number, magnitudeOf: 0)
     }
-    let integerDigits = String(format: "%.0f", number.magnitude.rounded(.down)).count
-    let keptDigits = integerDigits + precision
+    let integer = number.magnitude.rounded(.down)
+    let integerDigits = String(format: "%.0f", integer)
+    let keptDigits = integerDigits.count + precision
     if keptDigits > 0 {
         let rounded = Double(String(format: "%.\(keptDigits - 1)e", number)) ?? .infinity
         guard rounded.isFinite else {
@@ -165,8 +166,12 @@ internal func pythonRound(_ number: Double, precision: Int) throws -> Double {
         return rounded
     }
     // No digits are left, so the result is zero, or one unit for more than half of a unit.
-    let roundsUp = keptDigits == 0 && number.magnitude > Double("5e\(integerDigits - 1)") ?? .infinity
-    let unit = Double("1e\(integerDigits)") ?? .infinity
+    // Compare the exact digits, because half of a unit above 1e22 might not be exact as a `Double`.
+    let halfDigits = "5" + String(repeating: "0", count: integerDigits.count - 1)
+    let roundsUp =
+        keptDigits == 0
+        && (integerDigits > halfDigits || (integerDigits == halfDigits && number.magnitude > integer))
+    let unit = Double("1e\(integerDigits.count)") ?? .infinity
     return Double(signOf: number, magnitudeOf: roundsUp ? unit : 0)
 }
 
