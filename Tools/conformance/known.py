@@ -182,7 +182,15 @@ def _(case, jr, sr, cls):
 
 @rule("markup-repr", "repr of Markup strings inside lists and dicts (Markup('...'))", "accepted artifact")
 def _(case, jr, sr, cls):
-    return cls == "a" and "Markup(" in (JO(jr) or "")
+    j = JO(jr) or ""
+    if cls != "a":
+        return False
+    if "Markup(" in j:
+        return True
+    # A filter such as lower or upper can change the case of the repr's class name.
+    # Then the outputs must be the same apart from each Markup wrapper.
+    unwrapped = re.sub(r"markup\((" + STR + r")\)", r"\1", j, flags=re.I)
+    return unwrapped != j and unwrapped == SO(sr)
 
 
 GENERATOR_SUBSCRIPT = r"\|(?:items|slice\([^()]*\)|batch\([^()]*\))\)\["
