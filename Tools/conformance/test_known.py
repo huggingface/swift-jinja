@@ -236,6 +236,24 @@ class FixedDifferenceTests(unittest.TestCase):
         self.assertIsNone(self.label("{% for ch2 in 'a' %}{{ loop }}{% endfor %}{{ x }}", "<LoopContext 1/1>a",
                                      "{'index': 1, 'index0': 0, 'first': True}b"))
 
+    def test_case_changed_markup_repr_is_labeled(self):
+        for template, jinja, swift in [
+            ("{% filter lower %}{{ ['a']|map('tojson')|list }}{% endfilter %}",
+             "[markup('\"a\"')]", "['\"a\"']"),
+            ("{{ (['a']|map('tojson')|list)|upper }}", "[MARKUP('\"A\"')]", "['\"A\"']"),
+        ]:
+            with self.subTest(template=template):
+                self.assertEqual(self.label(template, jinja, swift), "markup-repr")
+
+    def test_other_case_changed_markup_differences_are_unlabeled(self):
+        for template, jinja, swift in [
+            ("{% filter lower %}{{ ['a']|map('tojson')|list }}{{ x }}{% endfilter %}",
+             "[markup('\"a\"')]a", "['\"a\"']b"),
+            ("{{ 'markup(\"a\")'|lower }}{{ x }}", "markup(\"a\")a", "markup(\"a\")b"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, jinja, swift))
+
     def test_other_counted_differences_are_unlabeled(self):
         context = {"s1": "True", "n2": 10}
         self.assertIsNone(self.label("{{ (s1 ~ (n2,))|count }}", "9", "7", context))
