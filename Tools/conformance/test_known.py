@@ -216,6 +216,27 @@ class FixedDifferenceTests(unittest.TestCase):
             with self.subTest(template=template):
                 self.assertEqual(self.label(template, jinja, swift, {"d1": {}}), "tuple-repr")
 
+    def test_range_string_lengths_are_labeled(self):
+        for template, jinja, swift in [
+            ("{% for ch1 in '{}'.format(range(0)) %}{{ 1 }}{% endfor %}", "1" * 11, "11"),
+            ("{{ range(0)|string|count }}", "11", "2"),
+            ("{{ (range(2) ~ '')|length }}", "11", "6"),
+            ("{% for c in range(1, 3)|string %}ab{% endfor %}", "ab" * 11, "ab" * 6),
+        ]:
+            with self.subTest(template=template):
+                self.assertEqual(self.label(template, jinja, swift), "tuple-repr")
+
+    def test_other_range_string_length_differences_are_unlabeled(self):
+        for template, jinja, swift in [
+            ("{{ range(0)|string|count }}", "11", "3"),
+            ("{{ range(0)|count }}{{ x|string }}", "11", "2"),
+            ("{% for c in range(0)|string %}1{% endfor %}", "1" * 11, "1"),
+            ("{% for c in range(0)|string %}1{% endfor %}x", "1" * 11 + "x", "11y"),
+            ("{{ range(0, 3, 0)|string|count }}", "11", "2"),
+        ]:
+            with self.subTest(template=template):
+                self.assertIsNone(self.label(template, jinja, swift))
+
     def test_other_range_differences_are_unlabeled(self):
         for template, jinja, swift in [
             ("{{ range(3)|join }}", "012", "01"),
