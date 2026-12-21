@@ -244,11 +244,11 @@ def _(case, jr, sr, cls):
     return "support the format spec" in SE(sr) or "conversion" in SE(sr) and ".format(" in T(case)
 
 
-@rule("tuple-repr", "tuples, dict.items(), range() print as lists; a one-element tuple's string is one character shorter, which changes its |count or |length; range() equals a list", "harness:py-str")
+@rule("tuple-repr", "tuples, dict.items(), range() print as lists; a one-element tuple's string is one character shorter, which changes its |count or |length; range()'s string has another length, which changes its |count, |length, or a loop over it; range() equals a list", "harness:py-str")
 def _(case, jr, sr, cls):
     if cls != "a":
         return False
-    if _tuple_string_length(case, jr, sr) or _range_value(case, jr, sr):
+    if _tuple_string_length(case, jr, sr) or _range_value(case, jr, sr) or _range_string_length(case, jr, sr):
         return True
     j = _j(jr)
     j2 = re.sub(r"dict_(items|keys|values)\((.*)\)", r"\2", j)
@@ -273,6 +273,35 @@ def _range_value(case, jr, sr):
     operands = [m[1] for m in re.finditer(r"([\w.\])]+)\s*[!=]=\s*range\(", code)]
     operands += [m[1] for m in re.finditer(r"(?<![\w.])range\([^()]*\)\s*[!=]=\s*(-?[\w.]+|[\[(])", code)]
     return any(re.fullmatch(scalar, operand) is None for operand in operands)
+
+
+def _range_string_length(case, jr, sr):
+    """range() returns a list, so its string has the list's length, not the length of
+    `range(a, b)`.  A |count or |length of the string differs by that many characters,
+    and a loop over the string runs that many more or fewer times."""
+    code = CODE(T(case))
+    if re.search(r"\|\s*(count|length)\b|\{%-?\s*for\b", code) is None:
+        return False
+    lengths = []
+    for m in re.finditer(r"(?<![\w.])range\(\s*(-?\d+)\s*(?:,\s*(-?\d+)\s*)?(?:,\s*(-?\d+)\s*)?\)", code):
+        # Only a range that becomes a string: `|string`, `~`, or an argument of format().
+        if (re.match(r"\s*(\|\s*string\b|~)", code[m.end():]) is None
+                and re.search(r"(~|\.format\([^()]*)\s*$", code[:m.start()]) is None):
+            continue
+        args = [int(a) for a in m.groups() if a is not None]
+        if (len(args) == 3 and args[2] == 0) or len(range(*args)) > 10000:
+            continue
+        lengths.append((len(repr(range(*args))), len(str(list(range(*args))))))
+    j, s = _j(jr) or "", _s(sr) or ""
+    for jn, sn in lengths:
+        if re.fullmatch(r"\d+", j.strip()) and re.fullmatch(r"\d+", s.strip()):
+            if int(j) - int(s) == jn - sn:
+                return True
+        if j and len(j) % jn == 0:
+            unit = j[:len(j) // jn]
+            if j == unit * jn and s == unit * sn:
+                return True
+    return False
 
 
 def _tuple_string_length(case, jr, sr):
