@@ -393,6 +393,22 @@ struct FiltersTests {
         #expect(try Template(template).render([:]) == expected)
     }
 
+    // Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "map passes the remaining arguments on to the mapped filter",
+        arguments: [
+            ("{{ [1.234, 5.678]|map('round', 1)|list }}", "[1.2, 5.7]"),
+            ("{{ [[1, 2], [3]]|map('join', '-')|list }}", "['1-2', '3']"),
+            ("{{ ['a b', 'c d']|map('replace', ' ', '_')|join(',') }}", "a_b,c_d"),
+            ("{{ ['ff', '10']|map('int', base=16)|list }}", "[255, 16]"),
+            ("{{ [1.5, 2.5]|map('round', method='floor')|list }}", "[1.0, 2.0]"),
+            ("{{ ['a', 'b']|map('upper')|join }}", "AB"),
+        ]
+    )
+    func mapFilterPassesArguments(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
     @Test("map filter with integer attribute")
     func mapFilterWithIntegerAttribute() throws {
         let items: [Value] = [
