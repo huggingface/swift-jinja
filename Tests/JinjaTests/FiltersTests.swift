@@ -348,6 +348,31 @@ struct FiltersTests {
         }
     }
 
+    // Expected strings were rendered with jinja2 3.1.6, which iterates a string's characters
+    // and a mapping's keys wherever a filter takes a sequence.
+    @Test(
+        "sequence filters iterate strings and mappings",
+        arguments: [
+            ("{{ {'b': 2, 'a': 1}|sort }}", "['a', 'b']"),
+            ("{{ 'cab'|sort|join }}", "abc"),
+            ("{{ 'abc'|join('-') }}", "a-b-c"),
+            ("{{ {'b': 2, 'a': 1}|join(',') }}", "b,a"),
+            ("{{ {'b': 2, 'a': 1}|first }}", "b"),
+            ("{{ {'b': 2, 'a': 1}|last }}", "a"),
+            ("{{ {'b': 2, 'a': 1}|max }}", "b"),
+            ("{{ 'hello'|min }}", "e"),
+            ("{{ 'abca'|unique|join }}", "abc"),
+            ("{{ {'x': 1, 'y': 2}|map('upper')|join(',') }}", "X,Y"),
+            ("{{ 'a1b2'|select('number')|list }}", "[]"),
+            ("{{ 'ab1'|reject('in', '1')|join }}", "ab"),
+            ("{{ 'abcde'|batch(2)|list }}", "[['a', 'b'], ['c', 'd'], ['e']]"),
+            ("{{ 'abcde'|slice(2)|list }}", "[['a', 'b', 'c'], ['d', 'e']]"),
+        ]
+    )
+    func sequenceFiltersIterateStringsAndMappings(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
     @Test("map filter with default")
     func mapFilterWithDefault() throws {
         let items: [Value] = [

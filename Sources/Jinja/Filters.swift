@@ -75,7 +75,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard case let .array(array) = args.first else {
+        guard let value = args.first, let array = try iterableItems(value) else {
             throw JinjaError.runtime("join filter requires array")
         }
 
@@ -157,6 +157,8 @@ public enum Filters {
             return arr.first ?? .undefined
         case let .string(str):
             return str.first.map { .string(String($0)) } ?? .undefined
+        case .object:
+            return try iterableItems(value)?.first ?? .undefined
         default:
             throw JinjaError.runtime("first filter requires array or string")
         }
@@ -184,8 +186,26 @@ public enum Filters {
             return arr.last ?? .undefined
         case let .string(str):
             return str.last.map { .string(String($0)) } ?? .undefined
+        case .object:
+            return try iterableItems(value)?.last ?? .undefined
         default:
             throw JinjaError.runtime("last filter requires array or string")
+        }
+    }
+
+    /// The items Jinja2 iterates over: an array's elements, a string's characters,
+    /// or a mapping's keys. Other values have none.
+    private static func iterableItems(_ value: Value) throws -> [Value]? {
+        switch value {
+        case let .array(items):
+            return items
+        case let .string(str):
+            return str.map { .string(String($0)) }
+        case let .object(dict):
+            try Namespace.requireMapping(dict)
+            return dict.keys.map(Value.init)
+        default:
+            return nil
         }
     }
 
@@ -255,7 +275,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
@@ -291,7 +311,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
@@ -362,7 +382,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
@@ -408,7 +428,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
@@ -445,7 +465,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
@@ -477,7 +497,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
@@ -511,7 +531,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard case let .array(items)? = args.first else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
@@ -551,7 +571,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
@@ -1362,7 +1382,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else { return .undefined }
+        guard let value = args.first, let items = try iterableItems(value) else { return .undefined }
 
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
@@ -1396,7 +1416,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else { return .undefined }
+        guard let value = args.first, let items = try iterableItems(value) else { return .undefined }
 
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
@@ -1628,7 +1648,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
@@ -1793,7 +1813,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
 
