@@ -113,7 +113,7 @@ public enum Filters {
             args: Array(args.dropFirst()),
             kwargs: kwargs,
             parameters: ["default_value", "boolean"],
-            defaults: ["boolean": .boolean(false)]
+            defaults: ["default_value": .string(""), "boolean": .boolean(false)]
         )
 
         let defaultValue = arguments["default_value"]!
