@@ -348,6 +348,32 @@ struct FiltersTests {
         }
     }
 
+    // Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "lower, title and wordcount match Jinja2",
+        arguments: [
+            ("{{ 'ΟΔΟΣ'|lower }}", "οδος"),
+            ("{{ 'ΟΔΟΣ ΟΔΟΣ.'|lower }}", "οδος οδος."),
+            ("{{ 'HeLLo'|lower }}", "hello"),
+            ("{{ 'foo_bar 3rd x2y'|title }}", "Foo_bar 3rd X2y"),
+            ("{{ 'hello-world (foo) [bar] {baz} <qux>'|title }}", "Hello-World (Foo) [Bar] {Baz} <Qux>"),
+            ("{{ \"o'neil mcDONALD\"|title }}", "O'neil Mcdonald"),
+            ("{{ 'ΟΔΟΣ ΟΔΟΣ'|title }}", "Οδος Οδος"),
+            ("{{ 'ǆung ßabc'|title }}", "Ǆung SSabc"),
+            ("{{ '  two  spaces\ttab\nline'|title }}", "  Two  Spaces\tTab\nLine"),
+            ("{{ 'hello world, foo-bar baz'|wordcount }}", "5"),
+            ("{{ 'a.b.c'|wordcount }}", "3"),
+            ("{{ '1,000'|wordcount }}", "2"),
+            ("{{ 'snake_case words'|wordcount }}", "2"),
+            ("{{ ''|wordcount }}", "0"),
+            ("{{ 'naïve café ２０２６'|wordcount }}", "3"),
+            ("{{ '— -- !!'|wordcount }}", "0"),
+        ]
+    )
+    func stringFiltersMatchJinja2(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
     @Test("map filter with default")
     func mapFilterWithDefault() throws {
         let items: [Value] = [

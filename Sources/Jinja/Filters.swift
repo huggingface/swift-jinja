@@ -38,7 +38,7 @@ public enum Filters {
             defaults: [:]
         )
 
-        return .string(softString(args.first).lowercased())
+        return .string(PropertyMembers.lower(softString(args.first)))
     }
 
     /// Returns the length of a string, array, or object.
@@ -1495,7 +1495,52 @@ public enum Filters {
             defaults: [:]
         )
 
-        return .string(softString(args.first).capitalized)
+        return .string(jinjaTitle(softString(args.first)))
+    }
+
+    /// Jinja2's `title` filter: splits on runs of whitespace and `-([{<`, then upper-cases the
+    /// first scalar of each piece and lower-cases the rest. Unlike Foundation's `capitalized`,
+    /// `_`, digits and apostrophes don't start a new word.
+    private static func jinjaTitle(_ str: String) -> String {
+        func isBoundary(_ scalar: Unicode.Scalar) -> Bool {
+            "-([{<".unicodeScalars.contains(scalar) || isPythonWhitespace(scalar)
+        }
+        var result = ""
+        var piece: [Unicode.Scalar] = []
+        var pieceIsBoundary = false
+        func flush() {
+            guard let first = piece.first else { return }
+            result += first.properties.uppercaseMapping
+            var rest = String.UnicodeScalarView()
+            rest.append(contentsOf: piece.dropFirst())
+            result += PropertyMembers.lower(String(rest))
+            piece.removeAll()
+        }
+        for scalar in str.unicodeScalars {
+            if isBoundary(scalar) != pieceIsBoundary, !piece.isEmpty {
+                flush()
+            }
+            pieceIsBoundary = isBoundary(scalar)
+            piece.append(scalar)
+        }
+        flush()
+        return result
+    }
+
+    /// Python's `str.isspace` for one scalar, which is what `\s` matches in a `str` pattern.
+    private static func isPythonWhitespace(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.isWhitespace || (0x1C ... 0x1F).contains(scalar.value)
+    }
+
+    /// Whether Python's `\w` matches the scalar: `str.isalnum()` or `_`.
+    private static func isPythonWordScalar(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar == "_" { return true }
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+            return true
+        default:
+            return scalar.properties.numericType != nil
+        }
     }
 
     /// Counts words in a string.
@@ -1511,8 +1556,15 @@ public enum Filters {
             defaults: [:]
         )
 
-        let words = softString(args.first).split { $0.isWhitespace || $0.isNewline }
-        return .int(words.count)
+        // Jinja2 counts matches of `\w+`, so punctuation separates words too.
+        var count = 0
+        var inWord = false
+        for scalar in softString(args.first).unicodeScalars {
+            let isWord = isPythonWordScalar(scalar)
+            if isWord, !inWord { count += 1 }
+            inWord = isWord
+        }
+        return .int(count)
     }
 
     /// Return string with all occurrences of a substring replaced with a new one.
