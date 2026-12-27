@@ -44,7 +44,19 @@ public final class Environment: @unchecked Sendable {
         /// Explicit non-null `tojson` arguments override these options for that call.
         public var jsonDumpsOptions: JSON.DumpsOptions
 
+        /// The names of the parameters that `tojson` reads positional arguments into, in order.
+        ///
+        /// Jinja2's filter is `tojson(value, indent=None)`.
+        /// Transformers replaces it with
+        /// `tojson(x, ensure_ascii=False, indent=None, separators=None, sort_keys=False)`.
+        /// The serializer doesn't tell the two apart,
+        /// because a caller can change it after choosing a preset.
+        private(set) var tojsonParameters = ["ensure_ascii", "indent", "separators", "sort_keys"]
+
         /// Creates policies with Transformers-compatible defaults.
+        ///
+        /// The `tojson` filter reads positional arguments in Transformers' order.
+        /// For Jinja2's order, start from ``jinja2`` and change its properties.
         public init(
             jsonSerializer: JSON.Serializer = .standard,
             jsonDumpsOptions: JSON.DumpsOptions = .init(ensureASCII: false)
@@ -54,13 +66,21 @@ public final class Environment: @unchecked Sendable {
         }
 
         /// Plain JSON with non-ASCII characters and insertion order preserved.
+        ///
+        /// The first positional argument of `tojson` is `ensure_ascii`.
         public static let transformers = Policies()
 
         /// HTML-safe JSON with sorted keys and non-ASCII characters escaped.
-        public static let jinja2 = Policies(
-            jsonSerializer: .htmlSafe,
-            jsonDumpsOptions: .init(ensureASCII: true, sortKeys: true)
-        )
+        ///
+        /// The first positional argument of `tojson` is `indent`.
+        public static let jinja2: Policies = {
+            var policies = Policies(
+                jsonSerializer: .htmlSafe,
+                jsonDumpsOptions: .init(ensureASCII: true, sortKeys: true)
+            )
+            policies.tojsonParameters = ["indent", "ensure_ascii", "separators", "sort_keys"]
+            return policies
+        }()
     }
 
     /// Settings that adjust how built-in filters behave.

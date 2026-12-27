@@ -365,6 +365,9 @@ environment.policies.jsonSerializer = .custom { value, options in
 
 The `tojson` filter's non-null `indent` and `ensure_ascii` arguments
 override the policy options for that call without changing the environment.
+As in transformers, the first positional argument is `ensure_ascii`,
+so `tojson(2)` doesn't indent; write `tojson(indent=2)`.
+With the `.jinja2` policies, the first positional argument is `indent`, as in Jinja2.
 An indentation of zero or less inserts newlines without leading spaces.
 Policies are inherited from the parent environment until a child changes a policy,
 which copies all inherited settings into that child.

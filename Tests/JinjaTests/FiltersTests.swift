@@ -1001,6 +1001,62 @@ struct FiltersTests {
         )
     }
 
+    // Expected strings were rendered with transformers 5.27.1's chat template environment
+    // and jinja2 3.1.6.
+    @Test(
+        "tojson reads positional arguments in transformers' order by default",
+        arguments: [
+            (#"{{ 'é'|tojson(false) }}"#, #""é""#),
+            (#"{{ 'é'|tojson(true) }}"#, #""\u00e9""#),
+            (#"{{ ['é']|tojson(2) }}"#, #"["\u00e9"]"#),
+            (#"{{ [1]|tojson(none) }}"#, "[1]"),
+            (#"{{ [1]|tojson(false, 2) }}"#, "[\n  1\n]"),
+            (#"{{ [1]|tojson(true, indent=2) }}"#, "[\n  1\n]"),
+            (#"{{ [1, 2]|tojson(false, none, (',', ':')) }}"#, "[1,2]"),
+            (#"{{ {'b': 1, 'a': 'é'}|tojson(true, none, (',', ':'), true) }}"#, #"{"a":"\u00e9","b":1}"#),
+            (#"{{ [1]|tojson(indent=2) }}"#, "[\n  1\n]"),
+            (#"{{ 'é'|tojson(ensure_ascii=true) }}"#, #""\u00e9""#),
+            (#"{{ [1, 2]|tojson(separators=(',', ':')) }}"#, "[1,2]"),
+            (#"{{ {'b': 1, 'a': 2}|tojson(sort_keys=true) }}"#, #"{"a": 2, "b": 1}"#),
+            (#"{{ ['é']|map('tojson', false)|join }}"#, #""é""#),
+            (#"{{ ['é']|map('tojson', true)|join }}"#, #""\u00e9""#),
+            (#"{{ [[1]]|map('tojson', false, 2)|join }}"#, "[\n  1\n]"),
+            (#"{{ ['é']|map('tojson', ensure_ascii=true)|join }}"#, #""\u00e9""#),
+            (#"{{ [[1]]|map('tojson', indent=2)|join }}"#, "[\n  1\n]"),
+        ]
+    )
+    func tojsonTransformersArguments(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "tojson reads positional arguments in Jinja2's order with the Jinja2 policies",
+        arguments: [
+            (#"{{ ['é']|tojson(2) }}"#, "[\n  \"\\u00e9\"\n]"),
+            (#"{{ 'é<'|tojson(none) }}"#, #""\u00e9\u003c""#),
+            (#"{{ [1]|tojson(indent=2) }}"#, "[\n  1\n]"),
+            (#"{{ [[1]]|map('tojson', 2)|join }}"#, "[\n  1\n]"),
+            (#"{{ [[1]]|map('tojson', indent=2)|join }}"#, "[\n  1\n]"),
+        ]
+    )
+    func tojsonJinja2Arguments(template: String, expected: String) throws {
+        let environment = Environment()
+        environment.policies = .jinja2
+        #expect(try Template(template).render([:], environment: environment) == expected)
+    }
+
+    @Test("Changing the serializer keeps the order of tojson's positional arguments")
+    func tojsonArgumentOrderWithChangedSerializer() throws {
+        let template = try Template("{{ [1]|tojson(2) }}")
+        let environment = Environment()
+        environment.policies.jsonSerializer = .htmlSafe
+        #expect(try template.render([:], environment: environment) == "[1]")
+        environment.policies = .jinja2
+        environment.policies.jsonSerializer = .custom { try JSON.dumps($0, options: $1) }
+        #expect(try template.render([:], environment: Environment(parent: environment)) == "[\n  1\n]")
+    }
+
     @Test("tojson filter does not escape slashes")
     func tojsonFilterDoesNotEscapeSlashes() throws {
         let result = try Filters.tojson([.string("</style> a/b")], kwargs: [:], env: env)

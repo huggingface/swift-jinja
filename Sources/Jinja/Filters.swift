@@ -1154,6 +1154,11 @@ public enum Filters {
     /// By default that is Python's `json.dumps` with `ensure_ascii=False`,
     /// which is what transformers uses to render chat templates.
     ///
+    /// The policies also set the order of positional arguments.
+    /// By default it is transformers' order:
+    /// `ensure_ascii`, `indent`, `separators`, `sort_keys`.
+    /// With ``Environment/Policies/jinja2``, `indent` comes first, as in Jinja2.
+    ///
     /// - Parameters:
     ///   - indent: Number of spaces to indent nested values by.
     ///             Overrides the policy's indentation.
@@ -1171,14 +1176,14 @@ public enum Filters {
     ) throws -> Value {
         guard let value = args.first else { return .string("null") }
 
+        let policies = env.policies
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
-            parameters: ["indent", "ensure_ascii", "separators", "sort_keys"],
+            parameters: policies.tojsonParameters,
             defaults: ["indent": .null, "ensure_ascii": .null, "separators": .null, "sort_keys": .null]
         )
 
-        let policies = env.policies
         var options = policies.jsonDumpsOptions
         switch arguments["indent"] {
         case .int(let count):
