@@ -1666,7 +1666,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, case let .array(items) = value else {
+        guard let value = args.first, let items = try iterableItems(value) else {
             return .int(0)
         }
 
@@ -1680,6 +1680,12 @@ public enum Filters {
         let start = arguments["start"]!
 
         let valuesToSum = try items.map(attributeGetter(arguments["attribute"]!))
+
+        // Python's `sum` rejects a string as the start, even with nothing to add,
+        // and no other start can be added to a string.
+        guard !start.isString, !valuesToSum.contains(where: \.isString) else {
+            throw JinjaError.runtime("sum filter can't add strings")
+        }
 
         // Python adds booleans as the integers 0 and 1.
         let sum = try valuesToSum.reduce(start) { acc, next in

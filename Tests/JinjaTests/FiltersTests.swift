@@ -728,6 +728,38 @@ struct FiltersTests {
         try expectRendering(template, expected)
     }
 
+    // Expected strings were rendered with jinja2 3.1.6, whose `sum` rejects strings.
+    // `nil` marks a template for which it raises an error.
+    @Test(
+        "sum adds values as Python does",
+        arguments: [
+            ("{{ ['ab']|sum(attribute='0') }}", nil),
+            ("{{ [{'x':'a'}]|sum(attribute='x') }}", nil),
+            ("{{ ['a']|sum }}", nil),
+            ("{{ [1,'a']|sum }}", nil),
+            ("{{ ['a']|sum(start='') }}", nil),
+            ("{{ []|sum(start='') }}", nil),
+            ("{{ [1]|sum(start='x') }}", nil),
+            ("{{ ['a']|sum(start=[]) }}", nil),
+            ("{{ 'ab'|sum }}", nil),
+            ("{{ [[1],[2]]|sum }}", nil),
+            ("{{ [[1],[2]]|sum(start=[]) }}", "[1, 2]"),
+            ("{{ [{'x':[1]},{'x':[2]}]|sum('x', [0]) }}", "[0, 1, 2]"),
+            ("{{ [1]|sum(start=[]) }}", nil),
+            ("{{ [1]|sum(start=none) }}", nil),
+            ("{{ [none]|sum }}", nil),
+            ("{{ [{'x':1},{}]|sum('x') }}", nil),
+            ("{{ [true,true]|sum }}", "2"),
+            ("{{ [1,2.5]|sum }}", "3.5"),
+            ("{{ []|sum }}", "0"),
+            ("{{ {1:2,3:4}|sum }}", "4"),
+            ("{{ []|sum(start=[]) }}", "[]"),
+        ] as [(String, String?)]
+    )
+    func sumTypes(template: String, expected: String?) throws {
+        try expectRendering(template, expected)
+    }
+
     // Expected strings were rendered with jinja2 3.1.6.
     @Test(
         "map passes the remaining arguments on to the mapped filter",
