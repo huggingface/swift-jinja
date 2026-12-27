@@ -762,6 +762,47 @@ struct FiltersTests {
 
     // Expected strings were rendered with jinja2 3.1.6.
     @Test(
+        "Filters read a Boolean attribute as the index 0 or 1",
+        arguments: [
+            ("{{ ['ba','ab']|join('-', attribute=false) }}", "b-a"),
+            ("{{ ['ba','ab']|map(attribute=false)|join('-') }}", "b-a"),
+            ("{{ ['ba','ab']|map(attribute=false, default='z')|join('-') }}", "b-a"),
+            ("{{ ['ba','ab']|sort(attribute=false)|join('-') }}", "ab-ba"),
+            ("{{ ['ba','ab']|min(attribute=false) }}", "ab"),
+            ("{{ ['ba','ab']|max(attribute=false) }}", "ba"),
+            ("{{ ['ba','ab']|unique(attribute=false)|join('-') }}", "ba-ab"),
+            ("{{ ['ba','ab']|selectattr(false)|list }}", "['ba', 'ab']"),
+            ("{{ ['ba','ab']|rejectattr(false)|list }}", "[]"),
+            ("{{ ['ba','ab']|selectattr(false, 'equalto', 'b')|list }}", "['ba']"),
+            ("{{ ['ba','ab']|rejectattr(false, 'equalto', 'b')|list }}", "['ab']"),
+            ("{{ [[1,5],[2,6]]|sum(attribute=false) }}", "3"),
+            ("{{ [{0:'z',1:'o'}]|map(attribute=false)|join }}", "z"),
+            (
+                "{% for g in ['ba','ab']|groupby(false) %}{{ g.grouper }}={{ g.list }};{% endfor %}",
+                "a=['ab'];b=['ba'];"
+            ),
+            ("{{ ['ba','ab']|join('-', attribute=true) }}", "a-b"),
+            ("{{ ['ba','ab']|map(attribute=true)|join('-') }}", "a-b"),
+            ("{{ ['ba','ab']|map(attribute=true, default='z')|join('-') }}", "a-b"),
+            ("{{ ['ba','ab']|sort(attribute=true)|join('-') }}", "ba-ab"),
+            ("{{ ['ba','ab']|min(attribute=true) }}", "ba"),
+            ("{{ ['ba','ab']|max(attribute=true) }}", "ab"),
+            ("{{ ['ba','ab']|unique(attribute=true)|join('-') }}", "ba-ab"),
+            ("{{ ['ba','ab']|selectattr(true)|list }}", "['ba', 'ab']"),
+            ("{{ ['ba','ab']|rejectattr(true)|list }}", "[]"),
+            ("{{ ['ba','ab']|selectattr(true, 'equalto', 'b')|list }}", "['ab']"),
+            ("{{ ['ba','ab']|rejectattr(true, 'equalto', 'b')|list }}", "['ba']"),
+            ("{{ [[1,5],[2,6]]|sum(attribute=true) }}", "11"),
+            ("{{ [{0:'z',1:'o'}]|map(attribute=true)|join }}", "o"),
+            ("{% for g in ['ba','ab']|groupby(true) %}{{ g.grouper }}={{ g.list }};{% endfor %}", "a=['ba'];b=['ab'];"),
+        ]
+    )
+    func booleanAttributes(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6.
+    @Test(
         "map passes the remaining arguments on to the mapped filter",
         arguments: [
             ("{{ [1.234, 5.678]|map('round', 1)|list }}", "[1.2, 5.7]"),
@@ -1319,6 +1360,12 @@ struct FiltersTests {
             (#"{{ 'é'|tojson(ensure_ascii=true) }}"#, #""\u00e9""#),
             (#"{{ [1, 2]|tojson(separators=(',', ':')) }}"#, "[1,2]"),
             (#"{{ {'b': 1, 'a': 2}|tojson(sort_keys=true) }}"#, #"{"a": 2, "b": 1}"#),
+            ("{{ [1]|tojson(0, false) }}", "[\n1\n]"),
+            ("{{ [1]|tojson(false, false) }}", "[\n1\n]"),
+            ("{{ [1]|tojson(false, true) }}", "[\n 1\n]"),
+            ("{{ [1]|tojson(indent=false) }}", "[\n1\n]"),
+            ("{{ {'a': [1]}|tojson(indent=true) }}", "{\n \"a\": [\n  1\n ]\n}"),
+            ("{{ [1, 2]|tojson(indent=false, separators=(',', ':')) }}", "[\n1,\n2\n]"),
             (#"{{ ['é']|map('tojson', false)|join }}"#, #""é""#),
             (#"{{ ['é']|map('tojson', true)|join }}"#, #""\u00e9""#),
             (#"{{ [[1]]|map('tojson', false, 2)|join }}"#, "[\n  1\n]"),
@@ -1337,6 +1384,9 @@ struct FiltersTests {
             (#"{{ ['é']|tojson(2) }}"#, "[\n  \"\\u00e9\"\n]"),
             (#"{{ 'é<'|tojson(none) }}"#, #""\u00e9\u003c""#),
             (#"{{ [1]|tojson(indent=2) }}"#, "[\n  1\n]"),
+            ("{{ [1]|tojson(false) }}", "[\n1\n]"),
+            ("{{ [1]|tojson(true) }}", "[\n 1\n]"),
+            ("{{ [1]|tojson(indent=false) }}", "[\n1\n]"),
             (#"{{ [[1]]|map('tojson', 2)|join }}"#, "[\n  1\n]"),
             (#"{{ [[1]]|map('tojson', indent=2)|join }}"#, "[\n  1\n]"),
         ]

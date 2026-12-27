@@ -1143,7 +1143,8 @@ public enum Filters {
         )
 
         var options = policies.jsonDumpsOptions
-        switch arguments["indent"] {
+        // Python indents by `False` and `True` as the integers 0 and 1.
+        switch arguments["indent"]?.booleanAsInt {
         case .int(let count):
             options.indent = count
         case .null, .undefined, nil:
@@ -2218,14 +2219,14 @@ private func htmlEscape(_ string: String) -> String {
 /// Returns the value of an attribute on an item.
 ///
 /// Resolves string attribute names through property members,
-/// and integer indexes as a subscript does,
+/// and integer or Boolean indexes as a subscript does,
 /// so that a negative index counts from the end of an array or string,
 /// and an integer doesn't match a dictionary's string key.
 /// Returns `undefined` when the attribute cannot be resolved.
 ///
 /// - Parameters:
 ///   - item: The value to read from.
-///   - attribute: A string name or integer index identifying the attribute.
+///   - attribute: A string name, or an integer or Boolean index, identifying the attribute.
 /// - Returns: The attribute value, or `undefined` if it is missing.
 /// - Throws: An error if evaluating a string attribute fails.
 private func resolveAttributeValue(_ item: Value, attribute: Value) throws -> Value {
@@ -2237,7 +2238,7 @@ private func resolveAttributeValue(_ item: Value, attribute: Value) throws -> Va
             return value
         }
         return try PropertyMembers.evaluate(item, name)
-    case .int:
+    case .int, .boolean:
         return try Interpreter.evaluateComputedMember(item, attribute)
     default:
         return .undefined
@@ -2285,7 +2286,8 @@ private func attributePathComponent(_ component: Substring) throws -> Value {
 /// and looking up a component of an undefined value throws.
 ///
 /// - Parameters:
-///   - attribute: The attribute: `none` for the item itself, a dotted path, or an integer index.
+///   - attribute: The attribute: `none` for the item itself, a dotted path,
+///     or an integer or Boolean index.
 ///   - defaultValue: The value that replaces an undefined value at each step of the path,
 ///     or `none` to keep it undefined.
 ///   - caseSensitive: A Boolean value that indicates whether to keep the case of a string result.
@@ -2333,7 +2335,7 @@ private func ignoringCase(_ value: Value) -> Value {
 /// Strings are lowercased unless `caseSensitive` is true.
 ///
 /// - Parameters:
-///   - attribute: The attribute: `none`, a string of paths, or an integer index.
+///   - attribute: The attribute: `none`, a string of paths, or an integer or Boolean index.
 ///   - caseSensitive: A Boolean value that indicates whether to keep the case of string keys.
 /// - Returns: A function that returns an item's sort key.
 /// - Throws: An error if a path component has digits that Python's `int` rejects.
