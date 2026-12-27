@@ -51,6 +51,12 @@ enum PropertyMembers {
             + scalars.indices.dropFirst().map { lowercaseMapping(scalars, at: $0) }.joined()
     }
 
+    /// Python's `str.lower`, including final sigma.
+    static func lower(_ str: String) -> String {
+        let scalars = Array(str.unicodeScalars)
+        return scalars.indices.map { lowercaseMapping(scalars, at: $0) }.joined()
+    }
+
     private static func evaluateStringProperty(_ str: String, _ propertyName: String) throws
         -> Value
     {
@@ -68,10 +74,7 @@ enum PropertyMembers {
         case "lower":
             return .function { args, kwargs, _ in
                 _ = try resolveCallArguments(args: args, kwargs: kwargs, parameters: [])
-                let scalars = Array(str.unicodeScalars)
-                return .string(
-                    scalars.indices.map { lowercaseMapping(scalars, at: $0) }.joined()
-                )
+                return .string(lower(str))
             }
         case "title":
             return .function { args, kwargs, _ in
