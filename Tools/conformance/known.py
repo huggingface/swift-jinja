@@ -596,11 +596,6 @@ def _(case, jr, sr, cls):
     return cls == "a" and "/" in T(case) and any(isinstance(v, int) and not isinstance(v, bool) and abs(v) > 2 ** 53 for v in case["context"].values())
 
 
-@rule("tojson-positional", "a positional tojson argument is ensure_ascii in transformers' tojson but indent in swift-jinja", "new")
-def _(case, jr, sr, cls):
-    return cls == "a" and case["mode"] == "transformers" and re.search(r"\|tojson\((?!\s*\w+=)", T(case)) is not None
-
-
 @rule("trailing-comma-call", "a trailing comma in an argument list or a one-element tuple argument fails to parse", "new (minor)")
 def _(case, jr, sr, cls):
     return cls == "b" and "primary expression: closeParen" in SE(sr) and ",)" in T(case)
