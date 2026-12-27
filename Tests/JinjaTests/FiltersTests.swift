@@ -374,6 +374,46 @@ struct FiltersTests {
         #expect(try Template(template).render([:]) == expected)
     }
 
+    // Expected strings were rendered with jinja2 3.1.6, which iterates a string's characters
+    // and a mapping's keys wherever a filter takes a sequence.
+    @Test(
+        "sequence filters iterate strings and mappings",
+        arguments: [
+            ("{{ {'b': 2, 'a': 1}|sort }}", "['a', 'b']"),
+            ("{{ 'cab'|sort|join }}", "abc"),
+            ("{{ 'abc'|join('-') }}", "a-b-c"),
+            ("{{ {'b': 2, 'a': 1}|join(',') }}", "b,a"),
+            ("{{ {'b': 2, 'a': 1}|first }}", "b"),
+            ("{{ {'b': 2, 'a': 1}|last }}", "a"),
+            ("{{ {'b': 2, 'a': 1}|max }}", "b"),
+            ("{{ 'hello'|min }}", "e"),
+            ("{{ 'abca'|unique|join }}", "abc"),
+            ("{{ {'x': 1, 'y': 2}|map('upper')|join(',') }}", "X,Y"),
+            ("{{ 'a1b2'|select('number')|list }}", "[]"),
+            ("{{ 'ab1'|reject('in', '1')|join }}", "ab"),
+            ("{{ 'abcde'|batch(2)|list }}", "[['a', 'b'], ['c', 'd'], ['e']]"),
+            ("{{ 'abcde'|slice(2)|list }}", "[['a', 'b', 'c'], ['d', 'e']]"),
+        ]
+    )
+    func sequenceFiltersIterateStringsAndMappings(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6, where `default_value` defaults to ''.
+    @Test(
+        "default with no argument gives an empty string",
+        arguments: [
+            ("[{{ x|default }}]", "[]"),
+            ("[{{ x|d }}]", "[]"),
+            ("[{{ x|default() }}]", "[]"),
+            ("[{{ ''|default(boolean=true) }}]", "[]"),
+            ("[{{ 'a'|default }}]", "[a]"),
+        ]
+    )
+    func defaultFilterWithoutArgument(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
     @Test("map filter with default")
     func mapFilterWithDefault() throws {
         let items: [Value] = [
@@ -416,6 +456,22 @@ struct FiltersTests {
         ]
     )
     func integerAttributeSubscript(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6.
+    @Test(
+        "map passes the remaining arguments on to the mapped filter",
+        arguments: [
+            ("{{ [1.234, 5.678]|map('round', 1)|list }}", "[1.2, 5.7]"),
+            ("{{ [[1, 2], [3]]|map('join', '-')|list }}", "['1-2', '3']"),
+            ("{{ ['a b', 'c d']|map('replace', ' ', '_')|join(',') }}", "a_b,c_d"),
+            ("{{ ['ff', '10']|map('int', base=16)|list }}", "[255, 16]"),
+            ("{{ [1.5, 2.5]|map('round', method='floor')|list }}", "[1.0, 2.0]"),
+            ("{{ ['a', 'b']|map('upper')|join }}", "AB"),
+        ]
+    )
+    func mapFilterPassesArguments(template: String, expected: String) throws {
         #expect(try Template(template).render([:]) == expected)
     }
 
