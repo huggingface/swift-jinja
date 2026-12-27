@@ -803,6 +803,26 @@ struct FiltersTests {
 
     // Expected strings were rendered with jinja2 3.1.6.
     @Test(
+        "unique treats equal numbers and Booleans as one key",
+        arguments: [
+            ("{{ [[0],[false]]|unique(attribute='0')|list }}", "[[0]]"),
+            ("{{ [0,false]|unique|list }}", "[0]"),
+            ("{{ [0,0.0,false]|unique|list }}", "[0]"),
+            ("{{ [true,1,1.0]|unique|list }}", "[True]"),
+            ("{{ [-0.0,0]|unique|list }}", "[-0.0]"),
+            ("{{ [1.5,1.5,1]|unique|list }}", "[1.5, 1]"),
+            ("{{ [0,none,false,'0']|unique|list }}", "[0, None, '0']"),
+            ("{{ [0,false]|unique(case_sensitive=true)|list }}", "[0]"),
+            ("{{ [(0,),(false,),(0.0,)]|unique|map('first')|list }}", "[0]"),
+            ("{{ [((1,),'a'),((true,),'a'),((1,),'A')]|unique|map('last')|list }}", "['a', 'A']"),
+        ]
+    )
+    func uniqueNumericKeys(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6.
+    @Test(
         "map passes the remaining arguments on to the mapped filter",
         arguments: [
             ("{{ [1.234, 5.678]|map('round', 1)|list }}", "[1.2, 5.7]"),

@@ -1806,7 +1806,7 @@ public enum Filters {
         var seen = Set<Value>()
         var result = [Value]()
         for item in items {
-            if seen.insert(try getter(item)).inserted {
+            if seen.insert(pythonSetKey(try getter(item))).inserted {
                 result.append(item)
             }
         }
@@ -2393,6 +2393,23 @@ private func firstExtreme(
         }
     }
     return result
+}
+
+/// Returns a value that equals and hashes like another when Python's set members do.
+///
+/// Python treats `False`, `0`, and `0.0` as one key, and `True`, `1`, and `1.0` as another,
+/// also inside a tuple, which this package represents as an array.
+private func pythonSetKey(_ value: Value) -> Value {
+    switch value {
+    case .boolean:
+        return value.booleanAsInt
+    case let .double(double):
+        return Int(exactly: double).map(Value.int) ?? value
+    case let .array(items):
+        return .array(items.map(pythonSetKey))
+    default:
+        return value
+    }
 }
 
 /// Orders two values as Python's `<` does.
