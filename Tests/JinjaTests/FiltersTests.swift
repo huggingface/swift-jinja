@@ -822,6 +822,51 @@ struct FiltersTests {
     }
 
     // Expected strings were rendered with jinja2 3.1.6.
+    // `nil` marks a template for which it raises an error.
+    @Test(
+        "Some filters don't read the attribute of an empty input",
+        arguments: [
+            ("{{ []|map(attribute='²')|list }}", "[]"),
+            ("{{ []|selectattr('²')|list }}", "[]"),
+            ("{{ []|rejectattr('²')|list }}", "[]"),
+            ("{{ []|min(attribute='²') }}", ""),
+            ("{{ []|max(attribute='²') }}", ""),
+            ("{{ []|join(attribute='²') }}", nil),
+            ("{{ []|sum(attribute='²') }}", nil),
+            ("{{ []|unique(attribute='²')|list }}", nil),
+            ("{{ []|groupby('²')|list }}", nil),
+            ("{{ []|sort(attribute='²') }}", nil),
+            ("{{ ''|map(attribute='²')|list }}", "[]"),
+            ("{{ ''|selectattr('²')|list }}", "[]"),
+            ("{{ ''|rejectattr('²')|list }}", "[]"),
+            ("{{ ''|min(attribute='²') }}", ""),
+            ("{{ ''|max(attribute='²') }}", ""),
+            ("{{ ''|join(attribute='²') }}", nil),
+            ("{{ ''|sum(attribute='²') }}", nil),
+            ("{{ ''|unique(attribute='²')|list }}", nil),
+            ("{{ ''|groupby('²')|list }}", nil),
+            ("{{ ''|sort(attribute='²') }}", nil),
+            ("{{ {}|map(attribute='²')|list }}", "[]"),
+            ("{{ {}|selectattr('²')|list }}", "[]"),
+            ("{{ {}|rejectattr('²')|list }}", "[]"),
+            ("{{ {}|min(attribute='²') }}", ""),
+            ("{{ {}|max(attribute='²') }}", ""),
+            ("{{ {}|join(attribute='²') }}", nil),
+            ("{{ {}|sum(attribute='²') }}", nil),
+            ("{{ {}|unique(attribute='²')|list }}", nil),
+            ("{{ {}|groupby('²')|list }}", nil),
+            ("{{ {}|sort(attribute='²') }}", nil),
+            ("{{ []|map(foo=1)|list }}", "[]"),
+            ("{{ []|selectattr()|list }}", "[]"),
+            ("{{ []|rejectattr()|list }}", "[]"),
+            ("{{ []|min(foo=1) }}", nil),
+        ] as [(String, String?)]
+    )
+    func emptyInputAttributes(template: String, expected: String?) throws {
+        try expectRendering(template, expected)
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6.
     @Test(
         "map passes the remaining arguments on to the mapped filter",
         arguments: [

@@ -410,6 +410,9 @@ public enum Filters {
             return .array([])
         }
 
+        // Jinja2 doesn't read the arguments when there is nothing to map.
+        if items.isEmpty { return .array([]) }
+
         // As in Jinja2, a positional filter name passes the rest of the arguments,
         // positional and keyword, on to that filter: `map('round', 1)`.
         if args.count > 1, case let .string(filterName) = args[1] {
@@ -518,6 +521,9 @@ public enum Filters {
             return .array([])
         }
 
+        // Jinja2 doesn't read the arguments when there is nothing to test.
+        if items.isEmpty { return .array([]) }
+
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
@@ -554,6 +560,9 @@ public enum Filters {
         guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
+
+        // Jinja2 doesn't read the arguments when there is nothing to test.
+        if items.isEmpty { return .array([]) }
 
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
