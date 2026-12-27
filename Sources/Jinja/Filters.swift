@@ -90,10 +90,8 @@ public enum Filters {
 
         let strings: [String]
         if let attribute = arguments["attribute"], attribute != .null {
-            strings = try array.map {
-                let value = try resolveAttributeValue($0, attribute: attribute)
-                return value.description
-            }
+            let getter = try attributeGetter(attribute)
+            strings = try array.map { try getter($0).description }
         } else {
             strings = array.map { $0.description }
         }
@@ -322,11 +320,7 @@ public enum Filters {
             defaults: ["default": .null, "case_sensitive": .boolean(false)]
         )
 
-        guard case let .string(attribute) = arguments["attribute"] else {
-            throw JinjaError.runtime("groupby filter requires attribute parameter")
-        }
-
-        let defaultValue = arguments["default"] ?? .null
+        let getter = try attributeGetter(arguments["attribute"]!, default: arguments["default"]!)
         let caseSensitive = arguments["case_sensitive"]!.isTruthy
 
         func normalizedKey(_ key: Value) -> Value {
@@ -347,8 +341,7 @@ public enum Filters {
         }
 
         let keyedItems: [(item: Value, displayKey: Value, normalized: Value)] = try items.map {
-            let rawKey = try resolveAttributeValue($0, attribute: .string(attribute))
-            let displayKey = rawKey == .undefined && defaultValue != .null ? defaultValue : rawKey
+            let displayKey = try getter($0)
             return (item: $0, displayKey: displayKey, normalized: normalizedKey(displayKey))
         }
 
@@ -457,14 +450,8 @@ public enum Filters {
                 }
             )
         } else if let attribute = arguments["attribute"], attribute != .null {
-            let defaultValue = arguments["default"] ?? .null
-
-            return try .array(
-                items.map {
-                    let value = try resolveAttributeValue($0, attribute: attribute)
-                    return value == .undefined && defaultValue != .null ? defaultValue : value
-                }
-            )
+            let getter = try attributeGetter(attribute, default: arguments["default"]!)
+            return try .array(items.map(getter))
         }
 
         return .array([])
@@ -553,14 +540,11 @@ public enum Filters {
             defaults: ["testname": .null]
         )
 
-        guard case let .string(attribute) = arguments["attribute"] else {
-            throw JinjaError.runtime("selectattr filter requires attribute parameter")
-        }
-
+        let getter = try attributeGetter(arguments["attribute"]!)
         let testArgs = Array(args.dropFirst(2))
         return try .array(
             items.filter {
-                let attrValue = try resolveAttributeValue($0, attribute: .string(attribute))
+                let attrValue = try getter($0)
                 guard case let .string(testName) = arguments["testname"] else {
                     return attrValue.isTruthy
                 }
@@ -593,14 +577,11 @@ public enum Filters {
             defaults: ["testname": .null]
         )
 
-        guard case let .string(attribute) = arguments["attribute"] else {
-            throw JinjaError.runtime("rejectattr filter requires attribute parameter")
-        }
-
+        let getter = try attributeGetter(arguments["attribute"]!)
         let testArgs = Array(args.dropFirst(2))
         return try .array(
             items.filter {
-                let attrValue = try resolveAttributeValue($0, attribute: .string(attribute))
+                let attrValue = try getter($0)
                 guard case let .string(testName) = arguments["testname"] else {
                     return !attrValue.isTruthy
                 }
@@ -1409,12 +1390,12 @@ public enum Filters {
 
         let caseSensitive = arguments["case_sensitive"]!.isTruthy
 
-        if case let .string(attribute) = arguments["attribute"] {
-            return try items.max(by: { a, b in
-                let aValue = try resolveAttributeValue(a, attribute: .string(attribute))
-                let bValue = try resolveAttributeValue(b, attribute: .string(attribute))
-                return try compareValues(aValue, bValue, caseSensitive: caseSensitive) < 0
-            }) ?? .undefined
+        if let attribute = arguments["attribute"], attribute != .null {
+            let getter = try attributeGetter(attribute)
+            let keyed = try items.map { (item: $0, key: try getter($0)) }
+            return try keyed.max(by: { a, b in
+                try compareValues(a.key, b.key, caseSensitive: caseSensitive) < 0
+            })?.item ?? .undefined
         } else {
             return items.max(by: { a, b in
                 do {
@@ -1443,12 +1424,12 @@ public enum Filters {
 
         let caseSensitive = arguments["case_sensitive"]!.isTruthy
 
-        if case let .string(attribute) = arguments["attribute"] {
-            return try items.min(by: { a, b in
-                let aValue = try resolveAttributeValue(a, attribute: .string(attribute))
-                let bValue = try resolveAttributeValue(b, attribute: .string(attribute))
-                return try compareValues(aValue, bValue, caseSensitive: caseSensitive) < 0
-            }) ?? .undefined
+        if let attribute = arguments["attribute"], attribute != .null {
+            let getter = try attributeGetter(attribute)
+            let keyed = try items.map { (item: $0, key: try getter($0)) }
+            return try keyed.min(by: { a, b in
+                try compareValues(a.key, b.key, caseSensitive: caseSensitive) < 0
+            })?.item ?? .undefined
         } else {
             return items.min(by: { a, b in
                 do {
@@ -1772,10 +1753,8 @@ public enum Filters {
         let start = arguments["start"]!
 
         let valuesToSum: [Value]
-        if case let .string(attribute) = arguments["attribute"] {
-            valuesToSum = try items.map { item in
-                try resolveAttributeValue(item, attribute: .string(attribute))
-            }
+        if let attribute = arguments["attribute"], attribute != .null {
+            valuesToSum = try items.map(attributeGetter(attribute))
         } else {
             valuesToSum = items
         }
@@ -1901,16 +1880,11 @@ public enum Filters {
             return value
         }
 
+        let getter = try attributeGetter(arguments["attribute"]!)
         var seen = Set<Value>()
         var result = [Value]()
         for item in items {
-            let key: Value
-            if let attribute = arguments["attribute"], attribute != .null {
-                key = try resolveAttributeValue(item, attribute: attribute)
-            } else {
-                key = item
-            }
-            let normalized = normalizedKey(key)
+            let normalized = normalizedKey(try getter(item))
             if !seen.contains(normalized) {
                 seen.insert(normalized)
                 result.append(item)
@@ -2383,16 +2357,51 @@ private func attributePathComponent(_ component: Substring) throws -> Value {
     return index.map(Value.int) ?? .undefined
 }
 
-/// Returns a sort key function that matches Jinja2's `make_multi_attrgetter`.
+/// Returns a function that looks up an attribute, as Jinja2's `make_attrgetter` does.
 ///
-/// The attribute is a comma-separated list of dotted paths,
-/// split without trimming whitespace.
+/// A string attribute is a dotted path.
 /// A path component of only digits is an integer index,
 /// as Python's `int(x) if x.isdigit() else x` makes it.
-/// Each key holds one value for each path,
-/// or the item itself when the attribute is `none`.
 /// A missing value is `undefined`,
 /// and looking up a component of an undefined value throws.
+///
+/// - Parameters:
+///   - attribute: The attribute: `none` for the item itself, a dotted path, or an integer index.
+///   - defaultValue: The value that replaces an undefined value at each step of the path,
+///     or `none` to keep it undefined.
+/// - Returns: A function that returns the attribute of an item.
+/// - Throws: An error if a path component has digits that Python's `int` rejects.
+private func attributeGetter(
+    _ attribute: Value,
+    default defaultValue: Value = .null
+) throws -> (Value) throws -> Value {
+    let path: [Value]
+    switch attribute {
+    case .null:
+        path = []
+    case let .string(string):
+        path = try string.split(separator: ".", omittingEmptySubsequences: false).map(attributePathComponent)
+    default:
+        path = [attribute]
+    }
+
+    return { item in
+        try path.reduce(item) { value, component in
+            if value == .undefined {
+                throw JinjaError.runtime("Cannot read \(component) of an undefined value")
+            }
+            let next = try resolveAttributeValue(value, attribute: component)
+            return next == .undefined && defaultValue != .null ? defaultValue : next
+        }
+    }
+}
+
+/// Returns a sort key function that matches Jinja2's `make_multi_attrgetter`.
+///
+/// A string attribute is a comma-separated list of dotted paths,
+/// split without trimming whitespace.
+/// Each key holds one value for each path,
+/// or the item itself when the attribute is `none`.
 /// Strings are lowercased unless `caseSensitive` is true.
 ///
 /// - Parameters:
@@ -2404,27 +2413,18 @@ private func multiAttributeGetter(
     _ attribute: Value,
     caseSensitive: Bool
 ) throws -> (Value) throws -> [Value] {
-    let paths: [[Value]]
-    switch attribute {
-    case .null:
-        paths = [[]]
-    case let .string(string):
-        paths = try string.split(separator: ",", omittingEmptySubsequences: false).map { path in
-            try path.split(separator: ".", omittingEmptySubsequences: false).map(attributePathComponent)
+    let getters: [(Value) throws -> Value]
+    if case let .string(string) = attribute {
+        getters = try string.split(separator: ",", omittingEmptySubsequences: false).map {
+            try attributeGetter(.string(String($0)))
         }
-    default:
-        paths = [[attribute]]
+    } else {
+        getters = [try attributeGetter(attribute)]
     }
 
     return { item in
-        try paths.map { path in
-            var value = item
-            for component in path {
-                if value == .undefined {
-                    throw JinjaError.runtime("Cannot read \(component) of an undefined value")
-                }
-                value = try resolveAttributeValue(value, attribute: component)
-            }
+        try getters.map { getter in
+            let value = try getter(item)
             if !caseSensitive, case let .string(string) = value {
                 return .string(string.lowercased())
             }

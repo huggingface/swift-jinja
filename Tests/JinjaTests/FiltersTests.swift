@@ -459,6 +459,180 @@ struct FiltersTests {
         #expect(try Template(template).render([:]) == expected)
     }
 
+    // Expected strings were rendered with jinja2 3.1.6,
+    // which reads the attribute `'0'` as the index 0.
+    @Test(
+        "Filters read a numeric attribute as an index",
+        arguments: [
+            ("{{ ['ab', 'ba']|join(attribute='0') }}", "ab"),
+            ("{{ ['ab', 'ba']|join('-', '0') }}", "a-b"),
+            ("{{ ['ab', 'ba']|map(attribute='0')|join('-') }}", "a-b"),
+            ("{{ ['ab', 'ba']|min(attribute='0') }}", "ab"),
+            ("{{ ['ab', 'ba']|max(attribute='0') }}", "ba"),
+            ("{{ ['ab', 'ba']|max(false, '0') }}", "ba"),
+            ("{{ ['ab', 'ba']|min(false, '0') }}", "ab"),
+            ("{{ [[1, 5], [2, 6]]|sum(attribute='0') }}", "3"),
+            ("{{ [[1, 5], [2, 6]]|sum('0', 10) }}", "13"),
+            ("{{ ['ab', 'Ac', 'b']|unique(attribute='0')|join('-') }}", "ab-b"),
+            ("{{ ['ab', 'Ac', 'b']|unique(true, '0')|join('-') }}", "ab-Ac-b"),
+            (
+                "{% for g in ['ba', 'ab', 'bc']|groupby('0') %}{{ g.grouper }}={{ g.list|join('+') }};{% endfor %}",
+                "a=ab;b=ba+bc;"
+            ),
+            (
+                "{% for g in ['ba', 'ab', 'bc']|groupby(attribute='0') %}{{ g.grouper }}={{ g.list|join('+') }};{% endfor %}",
+                "a=ab;b=ba+bc;"
+            ),
+            ("{{ [[0, 'x'], [1, 'y']]|selectattr('0')|list }}", "[[1, 'y']]"),
+            ("{{ [[0, 'x'], [1, 'y']]|rejectattr('0')|list }}", "[[0, 'x']]"),
+            ("{{ [[0, 'x'], [1, 'y']]|selectattr('0', 'equalto', 0)|list }}", "[[0, 'x']]"),
+            ("{{ [[0, 'x'], [1, 'y']]|rejectattr('0', 'equalto', 0)|list }}", "[[1, 'y']]"),
+            ("{{ ['a', 'b']|rejectattr('0')|list }}", "[]"),
+            ("{{ ['a']|selectattr('0')|list }}", "['a']"),
+            ("{{ ['ba', 'ab']|sort(attribute='0')|join('-') }}", "ab-ba"),
+            ("{{ ['x']|map(attribute='0', default='d')|join }}", "x"),
+            ("{{ ['', 'b']|map(attribute='0', default='d')|join }}", "db"),
+            ("{{ ['ab', 'ba']|join(attribute=0) }}", "ab"),
+            ("{{ ['ab', 'ba']|join('-', 0) }}", "a-b"),
+            ("{{ ['ab', 'ba']|map(attribute=0)|join('-') }}", "a-b"),
+            ("{{ ['ab', 'ba']|min(attribute=0) }}", "ab"),
+            ("{{ ['ab', 'ba']|max(attribute=0) }}", "ba"),
+            ("{{ ['ab', 'ba']|max(false, 0) }}", "ba"),
+            ("{{ ['ab', 'ba']|min(false, 0) }}", "ab"),
+            ("{{ [[1, 5], [2, 6]]|sum(attribute=0) }}", "3"),
+            ("{{ [[1, 5], [2, 6]]|sum(0, 10) }}", "13"),
+            ("{{ ['ab', 'Ac', 'b']|unique(attribute=0)|join('-') }}", "ab-b"),
+            ("{{ ['ab', 'Ac', 'b']|unique(true, 0)|join('-') }}", "ab-Ac-b"),
+            (
+                "{% for g in ['ba', 'ab', 'bc']|groupby(0) %}{{ g.grouper }}={{ g.list|join('+') }};{% endfor %}",
+                "a=ab;b=ba+bc;"
+            ),
+            (
+                "{% for g in ['ba', 'ab', 'bc']|groupby(attribute=0) %}{{ g.grouper }}={{ g.list|join('+') }};{% endfor %}",
+                "a=ab;b=ba+bc;"
+            ),
+            ("{{ [[0, 'x'], [1, 'y']]|selectattr(0)|list }}", "[[1, 'y']]"),
+            ("{{ [[0, 'x'], [1, 'y']]|rejectattr(0)|list }}", "[[0, 'x']]"),
+            ("{{ [[0, 'x'], [1, 'y']]|selectattr(0, 'equalto', 0)|list }}", "[[0, 'x']]"),
+            ("{{ [[0, 'x'], [1, 'y']]|rejectattr(0, 'equalto', 0)|list }}", "[[1, 'y']]"),
+            ("{{ ['a', 'b']|rejectattr(0)|list }}", "[]"),
+            ("{{ ['a']|selectattr(0)|list }}", "['a']"),
+            ("{{ ['ba', 'ab']|sort(attribute=0)|join('-') }}", "ab-ba"),
+            ("{{ ['x']|map(attribute=0, default='d')|join }}", "x"),
+            ("{{ ['', 'b']|map(attribute=0, default='d')|join }}", "db"),
+        ]
+    )
+    func numericAttributes(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6,
+    // which splits an attribute at its dots, and only `sort` splits it at commas.
+    @Test(
+        "Filters split an attribute at its dots",
+        arguments: [
+            ("{{ dicts|join('-', attribute='a.b') }}", "2-1"),
+            ("{{ dicts|map(attribute='a.b')|join('-') }}", "2-1"),
+            ("{{ (dicts|min(attribute='a.b')).i }}", "2"),
+            ("{{ (dicts|max(attribute='a.b')).i }}", "1"),
+            ("{{ dicts|sum(attribute='a.b') }}", "3"),
+            ("{{ (dicts + dicts)|unique(attribute='a.b')|map(attribute='i')|join('-') }}", "1-2"),
+            (
+                "{% for g in dicts|groupby('a.b') %}{{ g.grouper }}={{ g.list|map(attribute='i')|join }};{% endfor %}",
+                "1=2;2=1;"
+            ),
+            ("{{ dicts|selectattr('a.b', 'gt', 1)|map(attribute='i')|join }}", "1"),
+            ("{{ dicts|rejectattr('a.b', 'gt', 1)|map(attribute='i')|join }}", "2"),
+            ("{{ dicts|rejectattr('a.b')|list|length }}", "0"),
+            ("{{ dicts|sort(attribute='a.b')|map(attribute='i')|join }}", "21"),
+            ("{{ lists|join('-', attribute='a.0') }}", "2-1"),
+            ("{{ lists|map(attribute='a.0')|join('-') }}", "2-1"),
+            ("{{ (lists|min(attribute='a.0')).i }}", "2"),
+            ("{{ (lists|max(attribute='a.0')).i }}", "1"),
+            ("{{ lists|sum(attribute='a.0') }}", "3"),
+            ("{{ (lists + lists)|unique(attribute='a.0')|map(attribute='i')|join('-') }}", "1-2"),
+            (
+                "{% for g in lists|groupby('a.0') %}{{ g.grouper }}={{ g.list|map(attribute='i')|join }};{% endfor %}",
+                "1=2;2=1;"
+            ),
+            ("{{ lists|selectattr('a.0', 'gt', 1)|map(attribute='i')|join }}", "1"),
+            ("{{ lists|rejectattr('a.0', 'gt', 1)|map(attribute='i')|join }}", "2"),
+            ("{{ lists|rejectattr('a.0')|list|length }}", "0"),
+            ("{{ lists|sort(attribute='a.0')|map(attribute='i')|join }}", "21"),
+            ("{{ [{'a': {}}, {}]|map(attribute='a.b', default='d')|join('-') }}", "d-d"),
+            ("{{ [{'a': {}}]|map(attribute='a.b')|join('-') }}", ""),
+            ("{{ [{}]|map(attribute='a.b', default={'b': 'x'})|join('-') }}", "x"),
+            (
+                "{% for g in [{'a': {'b': 1}}, {'a': {}}]|groupby('a.b', default=0) %}{{ g.grouper }};{% endfor %}",
+                "0;1;"
+            ),
+            ("{{ [{'a.b': 1, 'a': {'b': 2}}]|map(attribute='a.b')|join }}", "2"),
+            ("{{ [{'0': 1}]|map(attribute='0')|join }}", ""),
+            ("{{ [{0: 1}]|map(attribute='0')|join }}", "1"),
+            ("{{ [{0: 1, '0': 2}]|join(attribute='0') }}", "1"),
+            ("{{ [{'0': 1}]|selectattr('0')|list }}", "[]"),
+            ("{{ [{'a,b': 1, 'a': 2, 'b': 3}]|map(attribute='a,b')|join }}", "1"),
+            ("{{ [{'a,b': 1, 'a': 2, 'b': 3}]|join(attribute='a,b') }}", "1"),
+            ("{{ [{'a,b': 1}, {'a,b': 2}]|sum(attribute='a,b') }}", "3"),
+            ("{{ [['a']]|map(attribute='٠')|join }}", "a"),
+            ("{{ ['ab']|map(attribute=-1)|join }}", "b"),
+            ("{{ ['ab']|map(attribute='-1')|join }}", ""),
+            ("{{ ['ab']|min(attribute=-1) }}", "ab"),
+            ("{{ [['a']]|join(attribute='99999999999999999999') }}", ""),
+            ("{{ [['a']]|join(attribute='0.0') }}", "a"),
+            ("{{ ['a']|join(attribute='') }}", ""),
+            ("{{ ['a', '']|selectattr(none)|list }}", "['a']"),
+            ("{{ ['a', '']|rejectattr(none)|list }}", "['']"),
+            ("{% for g in ['a']|groupby(none) %}{{ g.grouper }}{% endfor %}", "a"),
+            ("{{ ['a']|join(attribute=none) }}", "a"),
+            ("{{ [1, 2]|sum(attribute=none) }}", "3"),
+            ("{{ ['b', 'a']|min(attribute=none) }}", "a"),
+            ("{{ [{}]|min(attribute='a') }}", "{}"),
+            ("{{ 'ab'|attr('0') }}", ""),
+            ("{{ [{'a': 1}, {'a': 1}]|max(attribute='a') }}", "{'a': 1}"),
+            ("{{ [{'a': 'B', 'i': 1}, {'a': 'a', 'i': 2}]|min(attribute='a') }}", "{'a': 'a', 'i': 2}"),
+            ("{{ [{'a': 'B', 'i': 1}, {'a': 'a', 'i': 2}]|min(true, 'a') }}", "{'a': 'B', 'i': 1}"),
+            ("{{ [{'a': {'items': 3}}]|map(attribute='a.items')|join }}", "3"),
+        ]
+    )
+    func dottedAttributes(template: String, expected: String) throws {
+        let context: Context = [
+            "dicts": [["a": ["b": 2], "i": 1], ["a": ["b": 1], "i": 2]],
+            "lists": [["a": [2, 5], "i": 1], ["a": [1, 6], "i": 2]],
+        ]
+        #expect(try Template(template).render(context) == expected)
+    }
+
+    // jinja2 3.1.6 raises an error for each of these.
+    @Test(
+        "Filters throw for an attribute of an undefined value or an invalid index",
+        arguments: [
+            "{{ [{}]|map(attribute='a.b')|join('-') }}",
+            "{% for g in [{}]|groupby('a.b') %}{{ g.grouper }};{% endfor %}",
+            "{{ [{}]|selectattr('a.b')|list }}",
+            "{{ [{}]|rejectattr('a.b')|list }}",
+            "{{ [{}]|unique(attribute='a.b')|list }}",
+            "{{ [{}]|min(attribute='a.b') }}",
+            "{{ [{}]|max(attribute='a.b') }}",
+            "{{ [{}]|sum(attribute='a.b') }}",
+            "{{ [{}]|join(attribute='a.b') }}",
+            "{{ [missing]|map(attribute='a')|join }}",
+            "{{ [missing]|selectattr('a')|list }}",
+            "{{ [missing]|rejectattr('a')|list }}",
+            "{{ [missing]|join(attribute='a') }}",
+            "{{ [missing]|map(attribute='a', default='d')|join }}",
+            "{{ [{'a.b': 1}]|map(attribute='a.b')|join }}",
+            "{{ [{'a': 1}]|map(attribute='²')|join }}",
+            "{{ [{'a': 1}, {}]|min(attribute='a') }}",
+        ]
+    )
+    func undefinedAttributePaths(template: String) throws {
+        let template = try Template(template)
+        #expect(throws: JinjaError.self) {
+            try template.render([:])
+        }
+    }
+
     // Expected strings were rendered with jinja2 3.1.6.
     @Test(
         "map passes the remaining arguments on to the mapped filter",

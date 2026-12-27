@@ -242,10 +242,8 @@ struct NamespaceTests {
         let empty = try Globals.namespace([], [:], Environment())
         #expect(try PropertyMembers.evaluate(empty, key) == .undefined)
         #expect(try Interpreter.evaluateComputedMember(empty, .string(key)) == .undefined)
-        #expect(
-            try Filters.map([.array([empty])], kwargs: ["attribute": .string(key)], env: Environment())
-                == .array([.undefined])
-        )
+        // `attr` doesn't split the name at its dot, as `map` does.
+        #expect(try Filters.attr([empty, .string(key)], env: Environment()) == .undefined)
         #expect(try Filters.pprint([empty], env: Environment()) == .string("<Namespace {}>"))
         let macro = Macro(name: "", parameters: [], defaults: [:], body: [])
         let decoded = try JSONDecoder().decode(Macro.self, from: JSONEncoder().encode(macro))
