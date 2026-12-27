@@ -467,10 +467,10 @@ struct FiltersTests {
             ("{{ ['ab', 'ba']|join(attribute='0') }}", "ab"),
             ("{{ ['ab', 'ba']|join('-', '0') }}", "a-b"),
             ("{{ ['ab', 'ba']|map(attribute='0')|join('-') }}", "a-b"),
-            ("{{ ['ab', 'ba']|min(attribute='0') }}", "ab"),
-            ("{{ ['ab', 'ba']|max(attribute='0') }}", "ba"),
-            ("{{ ['ab', 'ba']|max(false, '0') }}", "ba"),
-            ("{{ ['ab', 'ba']|min(false, '0') }}", "ab"),
+            ("{{ ['ab', 'aa', 'ba', 'bb']|min(attribute='0') }}", "ab"),
+            ("{{ ['ab', 'aa', 'ba', 'bb']|max(attribute='0') }}", "ba"),
+            ("{{ ['ab', 'aa', 'ba', 'bb']|max(false, '0') }}", "ba"),
+            ("{{ ['ab', 'aa', 'ba', 'bb']|min(false, '0') }}", "ab"),
             ("{{ [[1, 5], [2, 6]]|sum(attribute='0') }}", "3"),
             ("{{ [[1, 5], [2, 6]]|sum('0', 10) }}", "13"),
             ("{{ ['ab', 'Ac', 'b']|unique(attribute='0')|join('-') }}", "ab-b"),
@@ -495,10 +495,10 @@ struct FiltersTests {
             ("{{ ['ab', 'ba']|join(attribute=0) }}", "ab"),
             ("{{ ['ab', 'ba']|join('-', 0) }}", "a-b"),
             ("{{ ['ab', 'ba']|map(attribute=0)|join('-') }}", "a-b"),
-            ("{{ ['ab', 'ba']|min(attribute=0) }}", "ab"),
-            ("{{ ['ab', 'ba']|max(attribute=0) }}", "ba"),
-            ("{{ ['ab', 'ba']|max(false, 0) }}", "ba"),
-            ("{{ ['ab', 'ba']|min(false, 0) }}", "ab"),
+            ("{{ ['ab', 'aa', 'ba', 'bb']|min(attribute=0) }}", "ab"),
+            ("{{ ['ab', 'aa', 'ba', 'bb']|max(attribute=0) }}", "ba"),
+            ("{{ ['ab', 'aa', 'ba', 'bb']|max(false, 0) }}", "ba"),
+            ("{{ ['ab', 'aa', 'ba', 'bb']|min(false, 0) }}", "ab"),
             ("{{ [[1, 5], [2, 6]]|sum(attribute=0) }}", "3"),
             ("{{ [[1, 5], [2, 6]]|sum(0, 10) }}", "13"),
             ("{{ ['ab', 'Ac', 'b']|unique(attribute=0)|join('-') }}", "ab-b"),
@@ -631,6 +631,101 @@ struct FiltersTests {
         #expect(throws: JinjaError.self) {
             try template.render([:])
         }
+    }
+
+    /// Checks that a template renders as expected, or throws when `expected` is `nil`.
+    private func expectRendering(
+        _ template: String,
+        _ expected: String?,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) throws {
+        let template = try Template(template)
+        if let expected {
+            #expect(try template.render([:]) == expected, sourceLocation: sourceLocation)
+        } else {
+            #expect(throws: JinjaError.self, sourceLocation: sourceLocation) { try template.render([:]) }
+        }
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6.
+    // `nil` marks a template for which it raises an error.
+    @Test(
+        "groupby throws for keys that Python can't order",
+        arguments: [
+            ("{% for g in [[],[1]]|groupby(0) %}{{ g.grouper }}={{ g.list }};{% endfor %}", nil),
+            ("{% for g in [{'x':1},{}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}", nil),
+            ("{% for g in [{},{}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}", nil),
+            ("{% for g in [{}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}", "=[{}];"),
+            (
+                "{% for g in [{'x':1},{}]|groupby('x', default=0) %}{{ g.grouper }}={{ g.list }};{% endfor %}",
+                "0=[{}];1=[{'x': 1}];"
+            ),
+            ("{% for g in [{'x':1},{}]|groupby('x', default='a') %}{{ g.grouper }}={{ g.list }};{% endfor %}", nil),
+            ("{% for g in [{'x':none},{'x':none}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}", nil),
+            ("{% for g in [{'x':1},{'x':'a'}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}", nil),
+            ("{% for g in [{'x':{}},{'x':{}}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}", nil),
+            (
+                "{% for g in [{'x':[2]},{'x':[1]},{'x':[2]}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}",
+                "[1]=[{'x': [1]}];[2]=[{'x': [2]}, {'x': [2]}];"
+            ),
+            (
+                "{% for g in [{'x':[none]},{'x':[none]}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}",
+                "[None]=[{'x': [None]}, {'x': [None]}];"
+            ),
+            ("{% for g in [{'x':[none]},{'x':[1]}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}", nil),
+            (
+                "{% for g in [{'x':true},{'x':0},{'x':1.0}]|groupby('x') %}{{ g.grouper }}={{ g.list }};{% endfor %}",
+                "0=[{'x': 0}];True=[{'x': True}, {'x': 1.0}];"
+            ),
+        ] as [(String, String?)]
+    )
+    func groupbyKeyOrder(template: String, expected: String?) throws {
+        try expectRendering(template, expected)
+    }
+
+    // Expected strings were rendered with jinja2 3.1.6.
+    // `nil` marks a template for which it raises an error.
+    @Test(
+        "min and max order values as Python does",
+        arguments: [
+            ("{{ [[[1]],[[2]]]|min(attribute=0) }}", "[[1]]"),
+            ("{{ [{'x':[1]},{'x':[2]}]|min(attribute='x') }}", "{'x': [1]}"),
+            ("{{ [[1],[2]]|min }}", "[1]"),
+            ("{{ [[1,2],[1]]|min }}", "[1]"),
+            ("{{ [['b'],['B']]|min }}", "['B']"),
+            ("{{ ['b','B','a','A']|min }}", "a"),
+            ("{{ ['b','B','a','A']|min(true) }}", "A"),
+            ("{{ [1,1.0,true,0,false]|min }}", "0"),
+            ("{{ [[none],[none]]|min }}", "[None]"),
+            ("{{ [none]|min }}", "None"),
+            ("{{ []|min }}", ""),
+            ("{{ [1,'a']|min }}", nil),
+            ("{{ [none,none]|min }}", nil),
+            ("{{ [{},{}]|min }}", nil),
+            ("{{ [missing,1]|min }}", nil),
+            ("{{ [[1,'a'],[1,2]]|min }}", nil),
+            ("{{ [{'x':1},{}]|min(attribute='x') }}", nil),
+            ("{{ [[[1]],[[2]]]|max(attribute=0) }}", "[[2]]"),
+            ("{{ [{'x':[1]},{'x':[2]}]|max(attribute='x') }}", "{'x': [2]}"),
+            ("{{ [[1],[2]]|max }}", "[2]"),
+            ("{{ [[1,2],[1]]|max }}", "[1, 2]"),
+            ("{{ [['b'],['B']]|max }}", "['b']"),
+            ("{{ ['b','B','a','A']|max }}", "b"),
+            ("{{ ['b','B','a','A']|max(true) }}", "b"),
+            ("{{ [1,1.0,true,0,false]|max }}", "1"),
+            ("{{ [[none],[none]]|max }}", "[None]"),
+            ("{{ [none]|max }}", "None"),
+            ("{{ []|max }}", ""),
+            ("{{ [1,'a']|max }}", nil),
+            ("{{ [none,none]|max }}", nil),
+            ("{{ [{},{}]|max }}", nil),
+            ("{{ [missing,1]|max }}", nil),
+            ("{{ [[1,'a'],[1,2]]|max }}", nil),
+            ("{{ [{'x':1},{}]|max(attribute='x') }}", nil),
+        ] as [(String, String?)]
+    )
+    func minMaxOrder(template: String, expected: String?) throws {
+        try expectRendering(template, expected)
     }
 
     // Expected strings were rendered with jinja2 3.1.6.
@@ -2563,21 +2658,6 @@ struct FiltersTests {
             env: env
         )
         #expect(result == .object(["val": .int(1)]))
-    }
-
-    @Test("max filter comparison error handling")
-    func maxFilterComparisonError() throws {
-        let items: [Value] = [.int(1), .string("a")]
-        let result = try Filters.max([.array(items)], kwargs: [:], env: env)
-        // When comparison throws, it returns false, so the first element wins
-        #expect(result == .int(1) || result == .string("a"))
-    }
-
-    @Test("min filter comparison error handling")
-    func minFilterComparisonError() throws {
-        let items: [Value] = [.int(1), .string("a")]
-        let result = try Filters.min([.array(items)], kwargs: [:], env: env)
-        #expect(result == .int(1) || result == .string("a"))
     }
 
     @Test("round filter with no args")

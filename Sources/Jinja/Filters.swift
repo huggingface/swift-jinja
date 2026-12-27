@@ -193,7 +193,7 @@ public enum Filters {
 
     /// The items Jinja2 iterates over: an array's elements, a string's characters,
     /// or a mapping's keys. Other values have none.
-    private static func iterableItems(_ value: Value) throws -> [Value]? {
+    fileprivate static func iterableItems(_ value: Value) throws -> [Value]? {
         switch value {
         case let .array(items):
             return items
@@ -323,30 +323,15 @@ public enum Filters {
         let getter = try attributeGetter(arguments["attribute"]!, default: arguments["default"]!)
         let caseSensitive = arguments["case_sensitive"]!.isTruthy
 
-        func normalizedKey(_ key: Value) -> Value {
-            if !caseSensitive, case let .string(str) = key {
-                return .string(str.lowercased())
-            }
-            return key
-        }
-
-        func compare(_ lhs: Value, _ rhs: Value) -> Int {
-            (try? compareValues(
-                lhs,
-                rhs,
-                caseSensitive: caseSensitive,
-                useStringComparisonWhenCaseSensitive: true,
-                fallbackToDescription: true
-            )) ?? 0
-        }
-
         let keyedItems: [(item: Value, displayKey: Value, normalized: Value)] = try items.map {
             let displayKey = try getter($0)
-            return (item: $0, displayKey: displayKey, normalized: normalizedKey(displayKey))
+            let normalized = caseSensitive ? displayKey : ignoringCase(displayKey)
+            return (item: $0, displayKey: displayKey, normalized: normalized)
         }
 
-        let sortedKeyedItems = keyedItems.enumerated().sorted { lhs, rhs in
-            let comparison = compare(lhs.element.normalized, rhs.element.normalized)
+        // As in Python, keys that can't be ordered throw.
+        let sortedKeyedItems = try keyedItems.enumerated().sorted { lhs, rhs in
+            let comparison = try pythonOrder(lhs.element.normalized, rhs.element.normalized)
             if comparison == 0 { return lhs.offset < rhs.offset }
             return comparison < 0
         }.map(\.element)
@@ -662,17 +647,9 @@ public enum Filters {
 
         // Sorts as Python's `sorted(entries, key=..., reverse=reverse)` does,
         // which keeps equal entries in their original order in both directions.
-        // Lists compare element by element; two scalar keys use `<` directly,
-        // so two `none` keys throw, as they do in Python.
         func sorted(_ keyed: [(entry: Value, key: Value)]) throws -> Value {
             let ordered = try keyed.enumerated().sorted { a, b in
-                let (left, right) = (a.element.key, b.element.key)
-                let comparison =
-                    if case .array = left, case .array = right {
-                        try pythonOrder(left, right)
-                    } else {
-                        try left.compare(to: right)
-                    }
+                let comparison = try pythonOrder(a.element.key, b.element.key)
                 if comparison == 0 { return a.offset < b.offset }
                 return reverse ? comparison > 0 : comparison < 0
             }
@@ -1379,32 +1356,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else { return .undefined }
-
-        let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
-            kwargs: kwargs,
-            parameters: ["case_sensitive", "attribute"],
-            defaults: ["case_sensitive": .boolean(false), "attribute": .null]
-        )
-
-        let caseSensitive = arguments["case_sensitive"]!.isTruthy
-
-        if let attribute = arguments["attribute"], attribute != .null {
-            let getter = try attributeGetter(attribute)
-            let keyed = try items.map { (item: $0, key: try getter($0)) }
-            return try keyed.max(by: { a, b in
-                try compareValues(a.key, b.key, caseSensitive: caseSensitive) < 0
-            })?.item ?? .undefined
-        } else {
-            return items.max(by: { a, b in
-                do {
-                    return try compareValues(a, b, caseSensitive: caseSensitive) < 0
-                } catch {
-                    return false
-                }
-            }) ?? .undefined
-        }
+        try firstExtreme(args, kwargs: kwargs) { try pythonOrder($0, $1) > 0 }
     }
 
     /// Returns the minimum value from an array.
@@ -1413,32 +1365,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else { return .undefined }
-
-        let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
-            kwargs: kwargs,
-            parameters: ["case_sensitive", "attribute"],
-            defaults: ["case_sensitive": .boolean(false), "attribute": .null]
-        )
-
-        let caseSensitive = arguments["case_sensitive"]!.isTruthy
-
-        if let attribute = arguments["attribute"], attribute != .null {
-            let getter = try attributeGetter(attribute)
-            let keyed = try items.map { (item: $0, key: try getter($0)) }
-            return try keyed.min(by: { a, b in
-                try compareValues(a.key, b.key, caseSensitive: caseSensitive) < 0
-            })?.item ?? .undefined
-        } else {
-            return items.min(by: { a, b in
-                do {
-                    return try compareValues(a, b, caseSensitive: caseSensitive) < 0
-                } catch {
-                    return false
-                }
-            }) ?? .undefined
-        }
+        try firstExtreme(args, kwargs: kwargs) { try pythonOrder($0, $1) < 0 }
     }
 
     /// Rounds a number to specified precision.
@@ -1752,12 +1679,7 @@ public enum Filters {
 
         let start = arguments["start"]!
 
-        let valuesToSum: [Value]
-        if let attribute = arguments["attribute"], attribute != .null {
-            valuesToSum = try items.map(attributeGetter(attribute))
-        } else {
-            valuesToSum = items
-        }
+        let valuesToSum = try items.map(attributeGetter(arguments["attribute"]!))
 
         // Python adds booleans as the integers 0 and 1.
         let sum = try valuesToSum.reduce(start) { acc, next in
@@ -1873,20 +1795,11 @@ public enum Filters {
 
         let caseSensitive = arguments["case_sensitive"]!.isTruthy
 
-        func normalizedKey(_ value: Value) -> Value {
-            if !caseSensitive, case let .string(str) = value {
-                return .string(str.lowercased())
-            }
-            return value
-        }
-
-        let getter = try attributeGetter(arguments["attribute"]!)
+        let getter = try attributeGetter(arguments["attribute"]!, caseSensitive: caseSensitive)
         var seen = Set<Value>()
         var result = [Value]()
         for item in items {
-            let normalized = normalizedKey(try getter(item))
-            if !seen.contains(normalized) {
-                seen.insert(normalized)
+            if seen.insert(try getter(item)).inserted {
                 result.append(item)
             }
         }
@@ -2369,11 +2282,13 @@ private func attributePathComponent(_ component: Substring) throws -> Value {
 ///   - attribute: The attribute: `none` for the item itself, a dotted path, or an integer index.
 ///   - defaultValue: The value that replaces an undefined value at each step of the path,
 ///     or `none` to keep it undefined.
+///   - caseSensitive: A Boolean value that indicates whether to keep the case of a string result.
 /// - Returns: A function that returns the attribute of an item.
 /// - Throws: An error if a path component has digits that Python's `int` rejects.
 private func attributeGetter(
     _ attribute: Value,
-    default defaultValue: Value = .null
+    default defaultValue: Value = .null,
+    caseSensitive: Bool = true
 ) throws -> (Value) throws -> Value {
     let path: [Value]
     switch attribute {
@@ -2386,14 +2301,21 @@ private func attributeGetter(
     }
 
     return { item in
-        try path.reduce(item) { value, component in
+        let result = try path.reduce(item) { value, component in
             if value == .undefined {
                 throw JinjaError.runtime("Cannot read \(component) of an undefined value")
             }
             let next = try resolveAttributeValue(value, attribute: component)
             return next == .undefined && defaultValue != .null ? defaultValue : next
         }
+        return caseSensitive ? result : ignoringCase(result)
     }
+}
+
+/// Lowercases a string and returns any other value unchanged, as Jinja2's `ignore_case` does.
+private func ignoringCase(_ value: Value) -> Value {
+    guard case let .string(string) = value else { return value }
+    return .string(string.lowercased())
 }
 
 /// Returns a sort key function that matches Jinja2's `make_multi_attrgetter`.
@@ -2416,30 +2338,62 @@ private func multiAttributeGetter(
     let getters: [(Value) throws -> Value]
     if case let .string(string) = attribute {
         getters = try string.split(separator: ",", omittingEmptySubsequences: false).map {
-            try attributeGetter(.string(String($0)))
+            try attributeGetter(.string(String($0)), caseSensitive: caseSensitive)
         }
     } else {
-        getters = [try attributeGetter(attribute)]
+        getters = [try attributeGetter(attribute, caseSensitive: caseSensitive)]
     }
 
-    return { item in
-        try getters.map { getter in
-            let value = try getter(item)
-            if !caseSensitive, case let .string(string) = value {
-                return .string(string.lowercased())
-            }
-            return value
-        }
-    }
+    return { item in try getters.map { try $0(item) } }
 }
 
-/// Orders two values as Python's `<` does for sort keys.
+/// Returns the first item whose key is the smallest or largest, as Jinja2's `_min_or_max` does.
+///
+/// As in Jinja2, the attribute isn't read when there are no items.
+///
+/// - Parameters:
+///   - args: The filter's positional arguments.
+///   - kwargs: The filter's keyword arguments.
+///   - replaces: A function that returns whether an item with the first key
+///     replaces the current result, which has the second key.
+/// - Returns: The item, or `undefined` if there are none.
+/// - Throws: An error if Python can't order the keys.
+private func firstExtreme(
+    _ args: [Value],
+    kwargs: [String: Value],
+    replaces: (Value, Value) throws -> Bool
+) throws -> Value {
+    guard let value = args.first, let items = try Filters.iterableItems(value) else { return .undefined }
+
+    let arguments = try resolveCallArguments(
+        args: Array(args.dropFirst()),
+        kwargs: kwargs,
+        parameters: ["case_sensitive", "attribute"],
+        defaults: ["case_sensitive": .boolean(false), "attribute": .null]
+    )
+
+    guard var result = items.first else { return .undefined }
+    let getter = try attributeGetter(
+        arguments["attribute"]!,
+        caseSensitive: arguments["case_sensitive"]!.isTruthy
+    )
+    var resultKey = try getter(result)
+    for item in items.dropFirst() {
+        let key = try getter(item)
+        if try replaces(key, resultKey) {
+            (result, resultKey) = (item, key)
+        }
+    }
+    return result
+}
+
+/// Orders two values as Python's `<` does.
 ///
 /// Lists compare element by element:
 /// the first pair of elements that aren't equal decides the order,
 /// and otherwise the shorter list comes first.
-/// Equal values, including two `none` or two undefined values, are equal
-/// without an ordering comparison.
+/// So two equal elements, such as two `none` or two undefined values, need no order,
+/// but comparing two such values directly throws, as it does in Python.
 ///
 /// - Parameters:
 ///   - lhs: The left-hand value.
@@ -2447,7 +2401,8 @@ private func multiAttributeGetter(
 /// - Returns: A negative value if `lhs` precedes `rhs`,
 ///   zero if they are equal,
 ///   and a positive value if `lhs` follows `rhs`.
-/// - Throws: An error if Python can't order the first pair of values that differ.
+/// - Throws: An error if Python can't order the values,
+///   or the first pair of elements that differ.
 private func pythonOrder(_ lhs: Value, _ rhs: Value) throws -> Int {
     if case let .array(left) = lhs, case let .array(right) = rhs {
         for (a, b) in zip(left, right) where !a.isEquivalent(to: b) {
@@ -2455,57 +2410,5 @@ private func pythonOrder(_ lhs: Value, _ rhs: Value) throws -> Int {
         }
         return left.count < right.count ? -1 : left.count > right.count ? 1 : 0
     }
-    if lhs.isEquivalent(to: rhs) { return 0 }
     return try lhs.compare(to: rhs)
-}
-
-/// Compares two values for ordering.
-///
-/// When both values are strings and comparison is case-insensitive,
-/// or when `useStringComparisonWhenCaseSensitive` is true,
-/// compares their string forms directly.
-/// Otherwise uses ``Value/compare(to:)``,
-/// optionally falling back to description-based ordering on failure.
-///
-/// - Parameters:
-///   - lhs: The left-hand value.
-///   - rhs: The right-hand value.
-///   - caseSensitive: A Boolean value that indicates whether string comparison
-///     is case-sensitive.
-///   - useStringComparisonWhenCaseSensitive: A Boolean value that indicates whether
-///     to compare strings lexicographically even when `caseSensitive` is true.
-///   - fallbackToDescription: A Boolean value that indicates whether to compare
-///     `description` strings when ``Value/compare(to:)`` fails.
-/// - Returns: A negative value if `lhs` precedes `rhs`,
-///   zero if they are equal,
-///   and a positive value if `lhs` follows `rhs`.
-/// - Throws: An error if the values cannot be compared
-///   and `fallbackToDescription` is false.
-private func compareValues(
-    _ lhs: Value,
-    _ rhs: Value,
-    caseSensitive: Bool,
-    useStringComparisonWhenCaseSensitive: Bool = false,
-    fallbackToDescription: Bool = false
-) throws -> Int {
-    if case let .string(aStr) = lhs, case let .string(bStr) = rhs {
-        if !caseSensitive || useStringComparisonWhenCaseSensitive {
-            let left = caseSensitive ? aStr : aStr.lowercased()
-            let right = caseSensitive ? bStr : bStr.lowercased()
-            if left == right { return 0 }
-            return left < right ? -1 : 1
-        }
-    }
-
-    do {
-        return try lhs.compare(to: rhs)
-    } catch {
-        if fallbackToDescription {
-            let left = lhs.description
-            let right = rhs.description
-            if left == right { return 0 }
-            return left < right ? -1 : 1
-        }
-        throw error
-    }
 }
