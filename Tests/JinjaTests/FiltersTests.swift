@@ -348,6 +348,21 @@ struct FiltersTests {
         }
     }
 
+    // Expected strings were rendered with jinja2 3.1.6, where `default_value` defaults to ''.
+    @Test(
+        "default with no argument gives an empty string",
+        arguments: [
+            ("[{{ x|default }}]", "[]"),
+            ("[{{ x|d }}]", "[]"),
+            ("[{{ x|default() }}]", "[]"),
+            ("[{{ ''|default(boolean=true) }}]", "[]"),
+            ("[{{ 'a'|default }}]", "[a]"),
+        ]
+    )
+    func defaultFilterWithoutArgument(template: String, expected: String) throws {
+        #expect(try Template(template).render([:]) == expected)
+    }
+
     @Test("map filter with default")
     func mapFilterWithDefault() throws {
         let items: [Value] = [
