@@ -113,7 +113,7 @@ public enum Filters {
             args: Array(args.dropFirst()),
             kwargs: kwargs,
             parameters: ["default_value", "boolean"],
-            defaults: ["boolean": .boolean(false)]
+            defaults: ["default_value": .string(""), "boolean": .boolean(false)]
         )
 
         let defaultValue = arguments["default_value"]!
@@ -430,6 +430,17 @@ public enum Filters {
     ) throws -> Value {
         guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
+        }
+
+        // As in Jinja2, a positional filter name passes the rest of the arguments,
+        // positional and keyword, on to that filter: `map('round', 1)`.
+        if args.count > 1, case let .string(filterName) = args[1] {
+            let filterArgs = Array(args.dropFirst(2))
+            return try .array(
+                items.map {
+                    try Interpreter.evaluateFilter(filterName, [$0] + filterArgs, kwargs: kwargs, env: env)
+                }
+            )
         }
 
         let arguments = try resolveCallArguments(
