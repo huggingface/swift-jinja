@@ -3222,7 +3222,7 @@ struct FiltersTests {
     @Test("pprint filter with string")
     func pprintFilterString() throws {
         let result = try Filters.pprint([.string("hello")], kwargs: [:], env: env)
-        #expect(result == .string("\"hello\""))
+        #expect(result == .string("'hello'"))
     }
 
     @Test("pprint filter with number")

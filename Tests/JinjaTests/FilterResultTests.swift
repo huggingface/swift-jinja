@@ -32,4 +32,38 @@ struct FilterResultTests {
     func wordWrapping(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let prettyPrintingCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ 'ab'|pprint }}{{ [1, 'a', none]|pprint }}{{ {'b': 1, 'a': [2.0]}|pprint }}{{ missing|pprint }}",
+            output: "'ab'[1, 'a', None]{'a': [2.0], 'b': 1}Undefined"
+        ),
+        Jinja2Case(
+            template: "{{ s|pprint }}",
+            context:
+                #"{"s": "The quick brown fox jumps over the lazy dog, and then the quick brown fox jumps over it again."}"#,
+            output:
+                "('The quick brown fox jumps over the lazy dog, and then the quick brown fox '\n 'jumps over it again.')"
+        ),
+        Jinja2Case(
+            template: "{{ s|pprint }}",
+            context:
+                #"{"s": {"zeta": ["The quick brown fox jumps over the lazy dog,\nand then the quick brown fox jumps over it again and again.", 1], "b": {"c": 1, "a": [1, 2, 3]}, "a": null}}"#,
+            output:
+                "{'a': None,\n 'b': {'a': [1, 2, 3], 'c': 1},\n 'zeta': ['The quick brown fox jumps over the lazy dog,\\n'\n          'and then the quick brown fox jumps over it again and again.',\n          1]}"
+        ),
+        Jinja2Case(
+            template: "{{ s|pprint }}",
+            context:
+                #"{"s": [["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], {}, []]}"#,
+            output:
+                "[['aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'],\n {},\n []]"
+        ),
+    ]
+
+    @Test("pprint", arguments: prettyPrintingCases)
+    func prettyPrinting(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

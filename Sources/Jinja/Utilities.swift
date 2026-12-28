@@ -335,7 +335,7 @@ extension Unicode.Scalar {
 /// The line boundaries are `\n`, `\r`, `\r\n`, `\v`, `\f`, U+001C through U+001E,
 /// U+0085, U+2028, and U+2029.
 /// The result has no empty last line for a string that ends with a boundary.
-internal func pythonSplitLines(_ string: String) -> [String] {
+internal func pythonSplitLines(_ string: String, keepingEnds: Bool = false) -> [String] {
     var lines: [String] = []
     var line = String.UnicodeScalarView()
     var scalars = string.unicodeScalars.makeIterator()
@@ -343,10 +343,12 @@ internal func pythonSplitLines(_ string: String) -> [String] {
     while let scalar = pending {
         pending = scalars.next()
         switch scalar.value {
-        case 0x0D:
-            if pending == "\n" { pending = scalars.next() }
-            fallthrough
-        case 0x0A, 0x0B, 0x0C, 0x1C, 0x1D, 0x1E, 0x85, 0x2028, 0x2029:
+        case 0x0A, 0x0B, 0x0C, 0x0D, 0x1C, 0x1D, 0x1E, 0x85, 0x2028, 0x2029:
+            if keepingEnds { line.append(scalar) }
+            if scalar == "\r", let next = pending, next == "\n" {
+                if keepingEnds { line.append(next) }
+                pending = scalars.next()
+            }
             lines.append(String(line))
             line = String.UnicodeScalarView()
         default:

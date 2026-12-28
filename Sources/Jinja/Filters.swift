@@ -1844,29 +1844,7 @@ public enum Filters {
             defaults: [:]
         )
 
-        func prettyPrint(_ val: Value, indent: Int = 0) -> String {
-            let indentString = String(repeating: "  ", count: indent)
-            switch val {
-            case let .array(arr):
-                if arr.isEmpty { return "[]" }
-                let items = arr.map { prettyPrint($0, indent: indent + 1) }
-                return "[\n" + items.map { "\(indentString)  \($0)" }.joined(separator: ",\n")
-                    + "\n\(indentString)]"
-            case let .object(dict):
-                if Namespace.get(dict) != nil { return val.description }
-                if dict.isEmpty { return "{}" }
-                let items = dict.map { key, value in
-                    "\(indentString)  \"\(key.stringValue)\": \(prettyPrint(value, indent: indent + 1))"
-                }
-                return "{\n" + items.joined(separator: ",\n") + "\n\(indentString)}"
-            case let .string(str):
-                return "\"\(str)\""
-            default:
-                return val.description
-            }
-        }
-
-        return .string(prettyPrint(value))
+        return .string(pythonPrettyPrint(value))
     }
 
     /// Converts URLs in text into clickable links.
