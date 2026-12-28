@@ -98,13 +98,13 @@ class RenderedLabelTests(unittest.TestCase):
             ("{% if 1 if 2 %}{% endif %}", "condexpr-in-tag"),
             ("{{ missing|int }}", "undefined"),
             ("{{ missing|xmlattr }}", "undefined-use"),
-            ("{{ 1 is gt 'a' }}", "compare"),
-            ("{{ [] is even }}", "parity"),
-            ("{{ 'a' is odd }}", "parity"),
-            ("{{ [{}]|unique|list }}", "unhashable"),
+            ("{{ 1 is gt 'a' }}", "test"),
+            ("{{ [] is even }}", "test"),
+            ("{{ 'a%C' is odd }}", "test"),
+            ("{{ [{}]|unique|list }}", "unique"),
             ("{{ 1|list }}", "filter-value"),
             ("{{ 1|xmlattr }}", "filter-value"),
-            ("{{ 1.5|round('ceil') }}", "round-precision"),
+            ("{{ 1.5|round('ceil') }}", "round"),
             ("{% macro m() %}{% endmacro %}{% call m() %}{% endcall %}", "unused-caller"),
         ]:
             self.assertLabel(template, ("c", label))

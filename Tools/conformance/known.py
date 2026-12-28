@@ -49,7 +49,10 @@ STANDINS = {
     "undefined": "an attribute or item of an undefined value is undefined, not an error",
     "str-add": "`+` between a string and another value joins them",
     "in": "`in` is false if the container can't hold the value",
+    "test": "a test such as `odd` or `gt` is false for a value that it can't take",
     "items": "the items filter gives nothing for a value that isn't a mapping",
+    "unique": "the unique filter takes lists and dictionaries",
+    "round": "the round filter ignores a precision that isn't an integer",
 }
 assert set(STANDINS) == {*oracle.STANDIN_TYPES, *oracle.STANDIN_LENIENCIES}
 
@@ -58,21 +61,13 @@ assert set(STANDINS) == {*oracle.STANDIN_TYPES, *oracle.STANDIN_LENIENCIES}
 LENIENCIES = [
     ("undefined-use", "a filter or test takes an undefined value",
      r"UndefinedError: |TypeError: (type )?Undefined |TypeError: an undefined value is not a number"),
-    ("compare", "a test such as `gt` is false for values without an order, and `max` and `sort` compare them",
-     r"TypeError: '[<>]=?' not supported between instances of "),
-    ("parity", "`even`, `odd`, and `divisibleby` are false for a value that isn't a number",
-     r"TypeError: (unsupported operand type\(s\) for %|not all arguments converted during string formatting)"
-     # `%` with a string on the left formats it.
-     r"|ValueError: (incomplete format|unsupported format character)"),
-    ("unhashable", "`unique` takes lists and dictionaries",
-     r"TypeError: unhashable type: "),
     ("filter-value", "a filter takes a value of a type that Jinja2 has no result for",
-     r"AttributeError: '\w+' object has no attribute "
+     r"AttributeError: '\w+' object has no attribute '(items|splitlines)'"
      r"|TypeError: '\w+' object is not (iterable|reversible|subscriptable)"
      r"|TypeError: type \w+ doesn't define __round__ method"
+     r"|TypeError: must be real number, not "
+     r"|TypeError: unsupported operand type\(s\) for \+=: "
      r"|ValueError: could not convert string to float: "),
-    ("round-precision", "`round` ignores a precision that isn't an integer",
-     r"TypeError: '\w+' object cannot be interpreted as an integer"),
     ("unused-caller", "a `call` block calls a macro that doesn't use `caller`",
      r"TypeError: macro '\w+' was invoked with two values for the special caller argument"),
     ("ns-attr", "`set x.attr` on a value that isn't a namespace",
@@ -87,7 +82,7 @@ LENIENCIES = [
 # Errors where swift-jinja has no value to give: (label, description, pattern of its error).
 FAILURES = [
     ("bigint", "an integer is outside the range of Int",
-     r'JinjaError: runtime\("(Cannot convert \S+ to an integer|Integer overflow)'),
+     r'JinjaError: runtime\("(Cannot convert -?\d\S* to an integer|Integer overflow)'),
 ]
 
 

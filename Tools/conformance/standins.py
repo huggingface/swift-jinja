@@ -17,14 +17,17 @@ Each stand-in has a name, so that a case can be rendered with only some of them:
   callable   a function, class, or method prints as [Function]
   loop       `loop` prints as a dictionary of its attributes
 
-Four more stand-ins describe where swift-jinja accepts a template that Jinja2 rejects:
+Seven more stand-ins describe where swift-jinja accepts a template that Jinja2 rejects:
 
   undefined  an attribute or item of an undefined value is undefined, not an error,
              and the int and float filters give their default for an undefined value
   str-add    `+` between a string and another value joins their strings
   in         `in` is false if the container can't hold the value,
              such as a number in a string, or a list in a dictionary
+  test       a test is false for a value that it can't take, such as `'a' is odd`
   items      the items filter gives nothing for a value that isn't a mapping
+  unique     the unique filter takes lists and dictionaries
+  round      the round filter ignores a precision that isn't an integer, such as `1.5|round('ceil')`
 """
 
 import collections.abc
@@ -33,7 +36,7 @@ import contextlib
 import jinja2
 from jinja2 import nodes, runtime
 from jinja2.compiler import CodeGenerator
-from jinja2.filters import _GroupTuple
+from jinja2.filters import _GroupTuple, do_round, ignore_case, make_attrgetter
 from markupsafe import Markup
 
 VIEWS = (collections.abc.ItemsView, collections.abc.KeysView, collections.abc.ValuesView)
@@ -131,6 +134,35 @@ def contains(value, container):
         if isinstance(container, (str, dict)):
             return False
         raise
+
+
+@jinja2.pass_environment
+def unique(environment, value, case_sensitive=False, attribute=None):
+    """The unique filter, which finds equal items without their hashes."""
+    getter = make_attrgetter(environment, attribute, postprocess=None if case_sensitive else ignore_case)
+    seen, items = [], []
+    for item in value:
+        key = getter(item)
+        if key not in seen:
+            seen.append(key)
+            items.append(item)
+    return items
+
+
+def round_filter(value, precision=0, method="common"):
+    return do_round(value, precision if isinstance(precision, int) else 0, method)
+
+
+def lenient(test):
+    """A test that is false where Jinja2 raises an error for the type of a value."""
+    def result(*args, **kwargs):
+        try:
+            return test(*args, **kwargs)
+        except (TypeError, ValueError):
+            return False
+
+    result.__dict__.update(getattr(test, "__dict__", {}))
+    return result
 
 
 class Generator(CodeGenerator):
@@ -236,9 +268,15 @@ def install(env, names):
     if "items" in names:
         items = new.filters["items"]
         new.filters["items"] = lambda value: items(value) if isinstance(value, (dict, runtime.Undefined)) else []
+    if "unique" in names:
+        new.filters["unique"] = converted(unique)
+    if "round" in names:
+        new.filters["round"] = round_filter
     new.globals.update(env.globals)
     if "in" in names:
         new.tests = {**env.tests, "in": contains}
+    if "test" in names:
+        new.tests = {name: lenient(test) for name, test in new.tests.items()}
     if "callable" in names:
         new.globals = {name: Function(value) if callable(value) else value for name, value in new.globals.items()}
     return new
