@@ -71,6 +71,9 @@ class Group(dict):
     def __iter__(self):
         return iter(self.values())
 
+    def __getitem__(self, key):
+        return list(self.values())[key] if isinstance(key, (int, slice)) else super().__getitem__(key)
+
 
 class Undefined(jinja2.ChainableUndefined):
     def _reject(self):

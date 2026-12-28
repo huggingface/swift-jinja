@@ -77,6 +77,7 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ (namespace ~ 'x')|length }}", "callable"),
             ("{% for x in [1] %}{{ loop }}{% endfor %}", "loop"),
             ("{% for k, v in [{'a': 1}]|groupby('a') %}{{ (k, v) }}{% endfor %}", "tuple"),
+            ("{{ ([{'a': 1}]|groupby('a'))[0][1][0] }}{{ () }}", "tuple"),
             ("{{ x is sameas y }}", "identity"),
             ("{% if (d|items)[0] %}{{ 1|list }}{% endif %}", "branch+filter-value"),
             ("{{ (1, range(2)) }}", "tuple+range"),
