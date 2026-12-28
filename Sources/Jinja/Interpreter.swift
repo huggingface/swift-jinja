@@ -332,6 +332,9 @@ enum Interpreter {
             let value = try evaluateExpression(operand, env: env)
             return try evaluateUnaryValue(op, value)
 
+        case .binary(.add, _, _), .binary(.concat, _, _):
+            return try evaluateJoin(expr, env: env).value
+
         case let .binary(op, left, right):
             let leftValue = try evaluateExpression(left, env: env)
 
@@ -431,6 +434,31 @@ enum Interpreter {
             let value = try evaluateExpression(array, env: env)
             return try evaluateSlice(value: value, start: start, stop: stop, step: step, env: env)
         }
+    }
+
+    /// Evaluates `+` or `~`, or another operand of these operators.
+    ///
+    /// `+` joins a string with a value of any type, which Python refuses.
+    /// In `1 ~ 2 + 3`, that would hide a mistake in arithmetic,
+    /// so `+` is strict if a `~` in its operands made a string from two other values.
+    private static func evaluateJoin(
+        _ expression: Expression,
+        env: Environment
+    ) throws -> (value: Value, isStrict: Bool) {
+        guard case let .binary(op, leftExpression, rightExpression) = expression, op == .add || op == .concat else {
+            return (try evaluateExpression(expression, env: env), false)
+        }
+        let left = try evaluateJoin(leftExpression, env: env)
+        let right = try evaluateJoin(rightExpression, env: env)
+        let isStrict = left.isStrict || right.isStrict
+        let areStrings = (left.value.isString, right.value.isString)
+        if op == .concat {
+            return (try left.value.concatenate(with: right.value), isStrict || areStrings == (false, false))
+        }
+        guard !isStrict || areStrings == (true, true) else {
+            throw JinjaError.runtime("Cannot add values of different types (\(left.value) and \(right.value))")
+        }
+        return (try left.value.add(with: right.value), isStrict)
     }
 
     /// Synchronous statement execution with output

@@ -747,9 +747,7 @@ struct ValueTests {
         #expect(try Value.string("a").concatenate(with: .string("b")) == .string("ab"))
         #expect(try Value.string("x").concatenate(with: .int(1)) == .string("x1"))
         #expect(try Value.int(1).concatenate(with: .string("x")) == .string("1x"))
-        #expect(throws: JinjaError.self) {
-            _ = try Value.int(1).concatenate(with: .int(2))
-        }
+        #expect(try Value.int(1).concatenate(with: .int(2)) == .string("12"))
     }
 
     // MARK: - Description for Function and Macro

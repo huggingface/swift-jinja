@@ -249,23 +249,11 @@ public enum Value: Sendable {
         }
     }
 
-    /// Concatenates two values.
+    /// Joins the strings of two values, as Jinja2's `~` operator does.
     /// - Parameters:
     ///   - other: The value to concatenate to the current value
-    /// - Throws: `JinjaError.runtime` if the values cannot be concatenated
     public func concatenate(with other: Value) throws -> Value {
-        switch (self, other) {
-        case let (.string(a), .string(b)):
-            return .string(a + b)
-        case let (.string(a), b):
-            return .string(a + b.description)
-        case let (a, .string(b)):
-            return .string(a.description + b)
-        default:
-            throw JinjaError.runtime(
-                "Cannot concatenate values of different types (\(self) and \(other))"
-            )
-        }
+        .string(description + other.description)
     }
 
     /// Subtracts another value from the current value.
