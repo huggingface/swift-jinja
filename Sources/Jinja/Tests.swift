@@ -194,15 +194,17 @@ public enum Tests {
             return false
         }
         switch (value.booleanAsInt, divisor.booleanAsInt) {
+        case (.int, .int(0)), (.int, .double(0)), (.double, .int(0)), (.double, .double(0)):
+            throw JinjaError.runtime("Division by zero in divisibleby")
         case let (.int(a), .int(b)):
             // `Int.min % -1` overflows in Swift; the remainder is 0.
-            return b != 0 && a.remainderReportingOverflow(dividingBy: b).partialValue == 0
+            return a.remainderReportingOverflow(dividingBy: b).partialValue == 0
         case let (.double(a), .double(b)):
-            return b != 0.0 && a.truncatingRemainder(dividingBy: b) == 0
+            return a.truncatingRemainder(dividingBy: b) == 0
         case let (.int(a), .double(b)):
-            return b != 0.0 && Double(a).truncatingRemainder(dividingBy: b) == 0
+            return Double(a).truncatingRemainder(dividingBy: b) == 0
         case let (.double(a), .int(b)):
-            return b != 0 && a.truncatingRemainder(dividingBy: Double(b)) == 0
+            return a.truncatingRemainder(dividingBy: Double(b)) == 0
         default:
             return false
         }
@@ -214,11 +216,7 @@ public enum Tests {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Bool {
-        let arguments = try resolveCallArguments(
-            args: args,
-            kwargs: kwargs,
-            parameters: ["a", "b"]
-        )
+        let arguments = try operands(args, kwargs: kwargs)
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         return a.isEquivalent(to: b)
@@ -230,11 +228,7 @@ public enum Tests {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Bool {
-        let arguments = try resolveCallArguments(
-            args: args,
-            kwargs: kwargs,
-            parameters: ["a", "b"]
-        )
+        let arguments = try operands(args, kwargs: kwargs)
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         return !a.isEquivalent(to: b)
@@ -246,11 +240,7 @@ public enum Tests {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Bool {
-        let arguments = try resolveCallArguments(
-            args: args,
-            kwargs: kwargs,
-            parameters: ["a", "b"]
-        )
+        let arguments = try operands(args, kwargs: kwargs)
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
@@ -266,11 +256,7 @@ public enum Tests {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Bool {
-        let arguments = try resolveCallArguments(
-            args: args,
-            kwargs: kwargs,
-            parameters: ["a", "b"]
-        )
+        let arguments = try operands(args, kwargs: kwargs)
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
@@ -286,11 +272,7 @@ public enum Tests {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Bool {
-        let arguments = try resolveCallArguments(
-            args: args,
-            kwargs: kwargs,
-            parameters: ["a", "b"]
-        )
+        let arguments = try operands(args, kwargs: kwargs)
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
@@ -306,11 +288,7 @@ public enum Tests {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Bool {
-        let arguments = try resolveCallArguments(
-            args: args,
-            kwargs: kwargs,
-            parameters: ["a", "b"]
-        )
+        let arguments = try operands(args, kwargs: kwargs)
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
@@ -569,12 +547,16 @@ public enum Tests {
             return false
         }
 
-        switch container {
-        case .array, .string, .object:
-            return try input.isContained(in: container)
-        default:
-            return false
+        return try input.isContained(in: container)
+    }
+
+    /// The two operands of a test that is one of Python's operators,
+    /// which don't accept keyword arguments.
+    private static func operands(_ args: [Value], kwargs: [String: Value]) throws -> [String: Value] {
+        guard kwargs.isEmpty else {
+            throw JinjaError.runtime("An operator test takes no keyword arguments")
         }
+        return try resolveCallArguments(args: args, kwargs: [:], parameters: ["a", "b"])
     }
 
     /// Dictionary of all built-in tests available for use in templates.

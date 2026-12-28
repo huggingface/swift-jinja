@@ -386,6 +386,11 @@ struct FilterResultTests {
         ),
         Jinja2Case(
             template:
+                "{{ [1, 2]|reject('in', seq=[1])|list }}{{ [1]|select('in', seq=missing)|list }}{{ 1 is in missing }}",
+            output: "[2][]False"
+        ),
+        Jinja2Case(
+            template:
                 "{{ [1, 2, 3]|batch(2.0)|list }}{{ [1, 2]|batch(true)|list }}{{ [1, 2]|batch('')|list }}{{ missing|batch(none, 1)|list }}",
             output: "[[1, 2], [3]][[1], [2]][[1, 2]][]"
         ),
@@ -415,6 +420,10 @@ struct FilterResultTests {
             "{{ none|filesizeformat }}",
             "{{ 'http://a.com'|urlize('x') }}", "{{ [1]|batch(2.0, 0)|list }}", "{{ cycler(1)|list }}",
             "{{ 'a'.startswith('a', '0') }}", "{{ 'a'.startswith(prefix='a') }}", "{{ 'a'.startswith('a', 0, 1, 2) }}",
+            "{{ [1, 2]|select('eq', b=2)|list }}", "{{ [1, 2]|reject('lessthan', b=2)|list }}",
+            "{{ [1, 2]|reject('in', seq=none)|list }}", "{{ 1 is in none }}", "{{ 1 is in 5 }}",
+            "{{ [1, 2]|reject('divisibleby', num=0)|list }}", "{{ 1.5 is divisibleby 0 }}",
+            "{{ 1 is divisibleby(0.0) }}",
             "{{ 'a'.split('') }}", "{{ 'a'.split(1) }}", "{{ 'a'.split(' ', none) }}",
         ]
     )
