@@ -681,7 +681,10 @@ struct TemplateTests {
         #expect(
             nodes == [
                 .statement(
-                    .if(.binary(.equal, .integer(1), .integer(1)), [.expression(.string("A"))], [])
+                    .if(
+                        [.init(test: .binary(.equal, .integer(1), .integer(1)), body: [.expression(.string("A"))])],
+                        else: []
+                    )
                 ),
                 .expression(.string("B")),
             ]
@@ -704,9 +707,8 @@ struct TemplateTests {
             nodes == [
                 .statement(
                     .if(
-                        .binary(.equal, .integer(1), .integer(2)),
-                        [.expression(.string("A"))],
-                        [.expression(.string("B"))]
+                        [.init(test: .binary(.equal, .integer(1), .integer(2)), body: [.expression(.string("A"))])],
+                        else: [.expression(.string("B"))]
                     )
                 ),
                 .expression(.string("C")),
@@ -731,34 +733,26 @@ struct TemplateTests {
             nodes == [
                 .statement(
                     .if(
-                        .binary(.equal, .integer(1), .integer(2)),
                         [
-                            .expression(.string("A")), .expression(.string("B")),
-                            .expression(.string("C")),
+                            .init(
+                                test: .binary(.equal, .integer(1), .integer(2)),
+                                body: [
+                                    .expression(.string("A")), .expression(.string("B")),
+                                    .expression(.string("C")),
+                                ]
+                            ),
+                            .init(
+                                test: .binary(.equal, .integer(1), .integer(2)),
+                                body: [.expression(.string("D"))]
+                            ),
+                            .init(
+                                test: .binary(.equal, .integer(1), .integer(3)),
+                                body: [.expression(.string("E")), .expression(.string("F"))]
+                            ),
                         ],
-                        [
-                            .statement(
-                                .if(
-                                    .binary(.equal, .integer(1), .integer(2)),
-                                    [.expression(.string("D"))],
-                                    [
-                                        .statement(
-                                            .if(
-                                                .binary(.equal, .integer(1), .integer(3)),
-                                                [
-                                                    .expression(.string("E")),
-                                                    .expression(.string("F")),
-                                                ],
-                                                [
-                                                    .expression(.string("G")),
-                                                    .expression(.string("H")),
-                                                    .expression(.string("I")),
-                                                ]
-                                            )
-                                        )
-                                    ]
-                                )
-                            )
+                        else: [
+                            .expression(.string("G")), .expression(.string("H")),
+                            .expression(.string("I")),
                         ]
                     )
                 ),

@@ -470,11 +470,10 @@ enum Interpreter {
         throws
     {
         switch statement {
-        case let .`if`(test, body, alternate):
-            let testValue = try evaluateExpression(test, env: env)
-            let nodesToExecute = testValue.isTruthy ? body : alternate
+        case let .if(branches, elseBody):
+            let branch = try branches.first { try evaluateExpression($0.test, env: env).isTruthy }
 
-            for node in nodesToExecute {
+            for node in branch?.body ?? elseBody {
                 try interpretNode(node, env: env, into: &buffer)
             }
 
@@ -1085,9 +1084,9 @@ enum Interpreter {
                 case let .set(target, value, body):
                     return readsLaterItems(target) || value.map(readsLaterItems) == true
                         || bodyReadsLaterItems(body)
-                case let .if(test, body, alternate):
-                    return readsLaterItems(test) || bodyReadsLaterItems(body)
-                        || bodyReadsLaterItems(alternate)
+                case let .if(branches, elseBody):
+                    return branches.contains { readsLaterItems($0.test) || bodyReadsLaterItems($0.body) }
+                        || bodyReadsLaterItems(elseBody)
                 case let .for(_, iterable, _, elseBody, test):
                     return readsLaterItems(iterable) || test.map(readsLaterItems) == true
                         || bodyReadsLaterItems(elseBody)

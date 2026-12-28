@@ -170,8 +170,13 @@ enum Statement: Hashable, Codable, Sendable {
     /// Variable assignment statement.
     case set(target: Expression, value: Expression?, body: [Node])
 
-    /// Conditional statement with test, body, and optional alternate.
-    case `if`(Expression, [Node], [Node])
+    /// A test and the nodes to execute if it's true.
+    struct Branch: Hashable, Codable, Sendable {
+        let test: Expression
+        let body: [Node]
+    }
+    /// Conditional statement with a branch for `if` and for each `elif`, and the body of `else`.
+    case `if`([Branch], else: [Node])
 
     /// Loop variable specification for for-loops.
     enum LoopVar: Hashable, Codable, Sendable {
