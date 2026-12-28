@@ -191,17 +191,17 @@ enum PropertyMembers {
                     aliases: ["separator": "sep"]
                 )
 
-                let separator: String? = {
-                    guard case let .string(sep) = arguments["sep"] else { return nil }
-                    return sep
-                }()
+                let separator: String?
+                switch arguments["sep"]! {
+                case .null: separator = nil
+                case let .string(sep) where !sep.isEmpty: separator = sep
+                default: throw JinjaError.runtime("split() requires a nonempty string or none for sep")
+                }
 
-                let limit: Int? = {
-                    guard case let .int(maxsplit) = arguments["maxsplit"], maxsplit >= 0 else {
-                        return nil
-                    }
-                    return maxsplit
-                }()
+                guard case let .int(maxSplit) = arguments["maxsplit"]!.booleanAsInt else {
+                    throw JinjaError.runtime("split() requires an integer for maxsplit")
+                }
+                let limit = maxSplit >= 0 ? maxSplit : nil
 
                 let components = split(string: str, separator: separator, limit: limit)
                 return .array(components.map(Value.string))
@@ -236,29 +236,13 @@ enum PropertyMembers {
             }
         case "startswith":
             return .function { args, kwargs, _ in
-                let arguments = try resolveCallArguments(
-                    args: args,
-                    kwargs: kwargs,
-                    parameters: ["prefix"]
-                )
-
-                guard case let .string(prefix) = arguments["prefix"] else {
-                    throw JinjaError.runtime("startswith() requires a string prefix")
-                }
-                return .boolean(str.hasPrefix(prefix))
+                let (range, prefix) = try affixArguments(of: str, args: args, kwargs: kwargs, method: "startswith")
+                return .boolean(range?.utf8.starts(with: prefix.utf8) ?? false)
             }
         case "endswith":
             return .function { args, kwargs, _ in
-                let arguments = try resolveCallArguments(
-                    args: args,
-                    kwargs: kwargs,
-                    parameters: ["suffix"]
-                )
-
-                guard case let .string(suffix) = arguments["suffix"] else {
-                    throw JinjaError.runtime("endswith() requires a string suffix")
-                }
-                return .boolean(str.hasSuffix(suffix))
+                let (range, suffix) = try affixArguments(of: str, args: args, kwargs: kwargs, method: "endswith")
+                return .boolean(range?.utf8.reversed().starts(with: suffix.utf8.reversed()) ?? false)
             }
         case "format":
             return .function { args, kwargs, _ in
@@ -304,6 +288,40 @@ enum PropertyMembers {
         default:
             return .undefined
         }
+    }
+
+    /// The arguments of Python's `str.startswith` and `str.endswith`.
+    ///
+    /// - Returns: The part of the string from `start` to `end`, or `nil` if `start` is after its end,
+    ///   and the string to find at an edge of that part.
+    private static func affixArguments(
+        of string: String,
+        args: [Value],
+        kwargs: [String: Value],
+        method: String
+    ) throws -> (range: String?, affix: String) {
+        guard kwargs.isEmpty else {
+            throw JinjaError.runtime("\(method)() takes no keyword arguments")
+        }
+        guard (1 ... 3).contains(args.count), case let .string(affix) = args[0] else {
+            throw JinjaError.runtime("\(method)() requires a string, and accepts a start and an end")
+        }
+        guard args.count > 1 else { return (string, affix) }
+
+        let scalars = string.unicodeScalars
+        let count = scalars.count
+        func index(at position: Int) throws -> Int? {
+            guard args.indices.contains(position), args[position] != .null else { return nil }
+            guard case let .int(index) = args[position].booleanAsInt else {
+                throw JinjaError.runtime("slice indices must be integers or none")
+            }
+            // As in a slice, a negative index counts from the end.
+            return index < 0 ? Swift.max(0, index + count) : index
+        }
+        let start = try index(at: 1) ?? 0
+        let end = Swift.min(count, try index(at: 2) ?? count)
+        guard start <= end else { return (nil, affix) }
+        return (String(String.UnicodeScalarView(scalars.dropFirst(start).prefix(end - start))), affix)
     }
 
     // MARK: - Object Properties
