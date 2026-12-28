@@ -1928,6 +1928,8 @@ public enum Filters {
     }
 
     /// Converts URLs in text into clickable links.
+    ///
+    /// Like Jinja2, it escapes the text for HTML, both inside and outside the links.
     @Sendable public static func urlize(
         _ args: [Value],
         kwargs: [String: Value] = [:],
@@ -2005,6 +2007,7 @@ public enum Filters {
         for match in matches {
             let range = match.range
             if range.location > lastIndex {
+                // `\s` matches no character that HTML escapes.
                 result += nsText.substring(with: NSRange(location: lastIndex, length: range.location - lastIndex))
             }
             let word = nsText.substring(with: range)
@@ -2021,7 +2024,7 @@ public enum Filters {
                 core.removeLast()
             }
 
-            var replacement = word
+            var replacement = htmlEscape(word)
             if !core.isEmpty {
                 let lower = core.lowercased()
                 let hasScheme = core.contains(":")
@@ -2057,7 +2060,8 @@ public enum Filters {
                     let escapedUrl = htmlEscape(url)
                     let escapedDisplayUrl = htmlEscape(displayUrl)
                     replacement =
-                        "\(prefix)<a href=\"\(escapedUrl)\"\(buildAttributes())>\(escapedDisplayUrl)</a>\(suffix)"
+                        "\(htmlEscape(prefix))<a href=\"\(escapedUrl)\"\(buildAttributes())>\(escapedDisplayUrl)</a>"
+                        + htmlEscape(suffix)
                 }
             }
 
