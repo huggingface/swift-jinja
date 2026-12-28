@@ -1029,22 +1029,11 @@ public enum Filters {
             if value == .null || value == .undefined { continue }
             let keyString = key
             // Validate key doesn't contain invalid characters
-            if keyString.contains(" ") || keyString.contains("/") || keyString.contains(">")
-                || keyString.contains("=")
-            {
+            if keyString.unicodeScalars.contains(where: " \t\n\r\u{0B}\u{0C}/>=".unicodeScalars.contains) {
                 throw JinjaError.runtime("Invalid character in XML attribute key: '\(keyString)'")
             }
-            let escapedValue =
-                namespace != nil
-                ? htmlEscape(value.description)
-                : value.description
-                    .replacingOccurrences(of: "&", with: "&amp;")
-                    .replacingOccurrences(of: "<", with: "&lt;")
-                    .replacingOccurrences(of: ">", with: "&gt;")
-                    .replacingOccurrences(of: "\"", with: "&quot;")
             if needsSpace { result += " " }
-            let escapedKey = namespace != nil ? htmlEscape(keyString) : keyString
-            result += "\(escapedKey)=\"\(escapedValue)\""
+            result += "\(htmlEscape(keyString))=\"\(htmlEscape(value.description))\""
             needsSpace = true
         }
         if autospace && !result.isEmpty {

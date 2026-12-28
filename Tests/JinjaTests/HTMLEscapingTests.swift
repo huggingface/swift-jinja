@@ -45,4 +45,24 @@ struct HTMLEscapingTests {
         let json = try JSON.htmlSafeDumps(.string(Self.marked), options: .init(ensureASCII: false))
         #expect(Array(json.unicodeScalars) == expected)
     }
+
+    @Test("xmlattr escapes keys and values")
+    func xmlattr() throws {
+        let attributes: Value = [
+            "a": .string(Self.marked), "b": "'\"", "<\"\u{301}": 1, "c": ["'"],
+        ]
+        let expected = " a=\"\(Self.escaped)\" b=\"&#39;&#34;\" &lt;&#34;\u{301}=\"1\" c=\"[&#34;&#39;&#34;]\""
+        #expect(try render("{{ d|xmlattr }}", ["d": attributes]) == Array(expected.unicodeScalars))
+    }
+
+    @Test(
+        "xmlattr refuses a key that ends the attribute name",
+        arguments: [" ", "\t", "\n", "\r", "\u{0B}", "\u{0C}", "/", ">", "="],
+        ["", "\u{301}"]
+    )
+    func xmlattrInvalidKey(separator: String, mark: String) {
+        #expect(throws: JinjaError.self) {
+            try render("{{ d|xmlattr }}", ["d": .object([.string("a\(separator)\(mark)b"): 1])])
+        }
+    }
 }
