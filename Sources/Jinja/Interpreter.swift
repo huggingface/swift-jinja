@@ -850,23 +850,20 @@ enum Interpreter {
             macroEnv["caller"] = caller
         }
 
-        // Start with defaults
-        for (key, expr) in macro.defaults {
-            // Evaluate defaults in current env
-            let val = try evaluateExpression(expr, env: env)
-            macroEnv[key] = val
+        for (index, name) in macro.parameters.enumerated() {
+            macroEnv[name] = index < arguments.count ? arguments[index] : .undefined
+        }
+        for (name, value) in keywordArguments {
+            macroEnv[name] = value
         }
 
-        // Bind positional args
-        for (index, paramName) in macro.parameters.enumerated() {
-            let value =
-                index < arguments.count ? arguments[index] : macroEnv[paramName]
-            macroEnv[paramName] = value
-        }
-
-        // Bind keyword args
-        for (key, value) in keywordArguments {
-            macroEnv[key] = value
+        // Like Jinja2, evaluate the default of a parameter only if the call doesn't pass it.
+        // A default can use the parameters before it.
+        for (index, name) in macro.parameters.enumerated()
+        where index >= arguments.count && keywordArguments[name] == nil {
+            if let expression = macro.defaults[name] {
+                macroEnv[name] = try evaluateExpression(expression, env: macroEnv)
+            }
         }
 
         var macroBuffer = ""

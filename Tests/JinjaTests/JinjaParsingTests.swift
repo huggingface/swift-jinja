@@ -76,4 +76,25 @@ struct JinjaParsingTests {
     func keywordOrder(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let macroDefaultsCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{% macro m(a, b=missing|tojson) %}{{ a }}{{ b }}{% endmacro %}{{ m(1, 2) }}{{ m(1, b=3) }}",
+            output: "1213"
+        ),
+        Jinja2Case(
+            template: "{% macro m(a=1, b=a) %}{{ a }}{{ b }}{% endmacro %}{{ m() }}{{ m(3) }}{{ m(b=2) }}",
+            output: "113312"
+        ),
+        Jinja2Case(
+            template: "{% macro m(a=b, b=2) %}[{{ a }}]{{ b }}{% endmacro %}{{ m() }}",
+            context: #"{"b": 7}"#,
+            output: "[]2"
+        ),
+    ]
+
+    @Test("Macro defaults", arguments: macroDefaultsCases)
+    func macroDefaults(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }
