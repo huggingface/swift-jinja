@@ -76,6 +76,7 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ range }}", "callable"),
             ("{{ (namespace ~ 'x')|length }}", "callable"),
             ("{% for x in [1] %}{{ loop }}{% endfor %}", "loop"),
+            ("{% for g in [{'a': 1}]|groupby('a') %}{{ g[:1] }}{% endfor %}", "tuple"),
             ("{% for k, v in [{'a': 1}]|groupby('a') %}{{ (k, v) }}{% endfor %}", "tuple"),
             ("{{ ([{'a': 1}]|groupby('a'))[0][1][0] }}{{ () }}", "tuple"),
             ("{{ x is sameas y }}", "identity"),
@@ -83,6 +84,42 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ (1, range(2)) }}", "tuple+range"),
         ]:
             self.assertLabel(template, ("a", label), {"d": {"a": 1}, "x": [], "y": []})
+
+    def test_dictionary_keys(self):
+        for template, label in [
+            ("{{ {missing: 1, 'a': 2} }}", "key-undefined"),
+            ("{{ {none: 1}[none] }}", "key-none"),
+            ("{{ {none: 1}|length }}", "key-none"),
+            ("{{ {1.5: 1, 'a': 2}|list }}", "key-fraction"),
+            ("{{ {x: 1}|length }}", "key-fraction"),
+            ("{% macro m() %}{% endmacro %}{{ {m: 1}|length }}", "key-function"),
+            ("{{ {range: 1}|length }}", "key-function"),
+            ("{{ {namespace(): 1}|length }}", "key-function"),
+            ("{{ {1.0: 1, true: 2} }}", "key-number"),
+            ("{{ {none: 1, 1.5: 2, missing: 3} }}", "key-undefined+key-none+key-fraction"),
+            ("{{ {none: (1, 2)} }}{{ (1, 2) }}", "tuple+key-none"),
+        ]:
+            self.assertLabel(template, ("a", label), {"x": 1e300})
+        for template, label in [
+            ("{{ {(1, 2): 1}|length }}", "key-tuple"),
+            ("{{ {range(2): 1}|length }}", "key-tuple"),
+            ("{% for x in [1] %}{{ {loop: 1}|length }}{% endfor %}", "key-object"),
+        ]:
+            self.assertLabel(template, ("b", label))
+        # Both engines refuse a list and a dictionary.
+        self.assertLabel("{{ {[1]: 1} }}", ("d", None))
+        self.assertLabel("{{ {{}: 1} }}", ("d", None))
+        self.assertLabel("{{ {none: 1, 1.5: 2}['a'] }}{{ {'a': 1, 2: 3} }}", ("match", None))
+
+    def test_dictionary_in_the_form_of_a_group(self):
+        for template in ["{% set a, b = {'grouper': 1, 'list': 2} %}{{ a }}", "{{ {'grouper': 1, 'list': 2}|list }}"]:
+            self.assertLabel(template, ("a", "group"))
+        self.assertLabel("{{ {'list': 1, 'grouper': 2}|list }}", ("match", None))
+
+    def test_numbers(self):
+        for test in ["is sameas y", "in [y]"]:
+            self.assertLabel("{% set x = s|float %}{% set y = s|float %}{{ x " + test + " }}", ("a", "nan"), {"s": "nan"})
+        self.assertLabel("{{ (-8) ** 0.5 }}", ("a", "complex"))
 
     def test_failure_from_a_missing_type(self):
         # A generator is true in Jinja2 even if it has no items.

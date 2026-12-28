@@ -47,6 +47,14 @@ STANDINS = {
     "callable": "a function, class, or method prints as [Function]",
     "loop": "`loop` prints as a dictionary",
     "identity": "sameas compares values of the same type",
+    "nan": "every NaN is the same value for sameas and `in`",
+    "complex": "a power that is a complex number is NaN",
+    "group": "a dictionary with exactly the keys `grouper` and `list` unpacks as a groupby group",
+    "key-undefined": "a dictionary leaves out an entry with an undefined key",
+    "key-none": "a dictionary leaves out an entry with the key none",
+    "key-fraction": "a dictionary leaves out an entry whose key is a float that isn't an integer",
+    "key-function": "a dictionary leaves out an entry whose key is a macro, a function, or a namespace",
+    "key-number": "a Boolean key, or a float key such as 1.0, is an integer",
     "folding": "Jinja2 evaluates a constant when it compiles the template: "
                "it fails for infinity and NaN, and an invalid slice is undefined",
     "undefined": "an attribute or item of an undefined value is undefined, not an error",
@@ -86,6 +94,11 @@ LENIENCIES = [
 FAILURES = [
     ("bigint", "an integer is outside the range of Int",
      r'JinjaError: runtime\("(Cannot convert -?\d\S* to an integer|Integer overflow)'),
+    # Jinja2 refuses a list or a dictionary as a key too, so its key is another type here.
+    ("key-tuple", "a dictionary key can't be a tuple or a range, which are arrays",
+     r'JinjaError: runtime\("Object key can\\*\'t be an array'),
+    ("key-object", "a dictionary key can't be an object such as `loop`",
+     r'JinjaError: runtime\("Object key can\\*\'t be an object'),
 ]
 
 

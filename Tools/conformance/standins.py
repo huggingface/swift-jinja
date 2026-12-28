@@ -17,6 +17,18 @@ Each stand-in has a name, so that a case can be rendered with only some of them:
   callable   a function, class, or method prints as [Function]
   loop       `loop` prints as a dictionary of its attributes
   identity   sameas compares values of the same type, because they have no identity
+  nan        every NaN is the same value, so sameas and `in` find it
+  complex    a power that is a complex number is NaN
+  group      a dictionary with exactly the keys `grouper` and `list` unpacks as a groupby group
+
+An object in swift-jinja has fewer types of keys than a dictionary in Python.
+These stand-ins change the keys of a dictionary literal:
+
+  key-undefined  an entry with an undefined key is left out
+  key-none       an entry with the key none is left out
+  key-fraction   an entry is left out if its key is a float that isn't an integer in the range of Int
+  key-function   an entry is left out if its key is a macro, a function, or a namespace
+  key-number     a Boolean key, or a float key such as 1.0, is an integer
 
 Any stand-in also keeps Jinja2 from evaluating constants when it compiles a template.
 The name "folding" does only that.
@@ -80,6 +92,33 @@ class Group(dict):
         return list(self.values())[key] if isinstance(key, (int, slice)) else super().__getitem__(key)
 
 
+NAN = float("nan")
+
+
+def is_group(value):
+    return type(value) is dict and list(value) == ["grouper", "list"]
+
+
+def power(left, right):
+    result = left ** right
+    return NAN if isinstance(result, complex) else result
+
+
+def object_key(key, names):
+    """The keys, one or none, that swift-jinja stores for a key of a dictionary literal."""
+    if isinstance(key, runtime.Undefined):
+        return [] if "key-undefined" in names else [key]
+    if key is None:
+        return [] if "key-none" in names else [key]
+    if isinstance(key, float) and not (key.is_integer() and -2**63 <= key < 2**63):
+        return [] if "key-fraction" in names else [key]
+    if isinstance(key, (bool, float)):
+        return [int(key)] if "key-number" in names else [key]
+    if callable(key) or isinstance(key, jinja2.utils.Namespace):
+        return [] if "key-function" in names else [key]
+    return [key]
+
+
 class Undefined(jinja2.ChainableUndefined):
     def _reject(self):
         raise TypeError("an undefined value is not a number")
@@ -108,8 +147,12 @@ class Converter:
 
     def __call__(self, value):
         names = self.names
+        if type(value) is float and value != value:
+            return NAN if "nan" in names else value
         if value is None or type(value) in (str, int, float, bool):
             return value
+        if "group" in names and is_group(value):
+            return Group({key: self(item) for key, item in value.items()})
         if isinstance(value, Markup):
             return str.__str__(value) if "markup" in names else value
         if isinstance(value, _GroupTuple):
@@ -201,6 +244,25 @@ class Generator(CodeGenerator):
         else:
             super().visit_Tuple(node, frame)
 
+    def visit_Dict(self, node, frame):
+        self.write("environment.standin_dict([")
+        for item in node.items:
+            self.write("(")
+            self.visit(item.key, frame)
+            self.write(", ")
+            self.visit(item.value, frame)
+            self.write("), ")
+        self.write("])")
+
+    def visit_Pow(self, node, frame):
+        if "complex" not in self.environment.standins:
+            return super().visit_Pow(node, frame)
+        self.write("environment.standin_pow(")
+        self.visit(node.left, frame)
+        self.write(", ")
+        self.visit(node.right, frame)
+        self.write(")")
+
     def visit_Compare(self, node, frame):
         if "in" not in self.environment.standins or not {op.op for op in node.ops} & {"in", "notin"}:
             return super().visit_Compare(node, frame)
@@ -261,6 +323,15 @@ def install(env, names):
         standin_add = staticmethod(add)
         standin_in = staticmethod(contains)
         standin_tuple = Tuple
+        standin_pow = staticmethod(power)
+
+        @staticmethod
+        def standin_dict(pairs):
+            value = {}
+            for key, item in pairs:
+                hash(key)  # Raise the error for a list, also if its entry is left out.
+                value.update({key: item for key in object_key(key, names)})
+            return convert(value) if "group" in names else value
 
         def getattr(self, obj, attribute):
             return convert(super().getattr(obj, attribute))

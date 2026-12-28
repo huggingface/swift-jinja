@@ -179,6 +179,7 @@ and minimizes some cases of each label.
 
 A label is a cause that the job has checked.
 swift-jinja has no types for a tuple, a range, a dictionary view, a generator, or Markup,
+and its dictionary keys are only strings and integers,
 so a case that differs is rendered again in Jinja2
 with stand-ins for these types ([`standins.py`](standins.py)).
 If Jinja2 then gives swift-jinja's result, the missing types are the cause,

@@ -33,7 +33,9 @@ JINJA2_SERVER = HERE / "jinja2_server.py"
 # and for templates that it accepts and Jinja2 rejects.
 # With any stand-in, Jinja2 doesn't evaluate constants when it compiles a template;
 # STANDIN_FOLDING changes nothing else.
-STANDIN_TYPES = ("tuple", "range", "view", "generator", "markup", "callable", "loop", "identity")
+STANDIN_TYPES = ("tuple", "range", "view", "generator", "markup", "callable", "loop", "identity",
+                 "nan", "complex", "group",
+                 "key-undefined", "key-none", "key-fraction", "key-function", "key-number")
 STANDIN_FOLDING = "folding"
 STANDIN_LENIENCIES = ("undefined", "str-add", "in", "test", "items", "unique", "round")
 
