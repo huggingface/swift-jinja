@@ -176,4 +176,17 @@ struct PythonValueTests {
     func unpacking(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let undefinedIdentityCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ missing is sameas missing }}|{{ ''.a is sameas(''['a']) }}|{{ missing is not sameas(none) }}|{{ 'a' is sameas 'a' }}",
+            output: "False|False|True|True"
+        )
+    ]
+
+    @Test("undefined values are never the same object", arguments: undefinedIdentityCases)
+    func undefinedIdentity(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

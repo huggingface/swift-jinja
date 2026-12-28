@@ -483,8 +483,7 @@ public enum Value: Sendable {
         case .null:
             return false
         case let .array(items):
-            // `==` is true for arrays that share storage, as Python's `in` is for the same object.
-            return items.contains { self == $0 || self.isEquivalent(to: $0) }
+            return items.contains { self.canBeSameObject(as: $0) || self.isEquivalent(to: $0) }
         case let .string(str):
             guard case let .string(substr) = self else { return false }
             guard !substr.isEmpty else { return true }  // '' in 'abc' -> true
@@ -498,6 +497,18 @@ public enum Value: Sendable {
             throw JinjaError.runtime(
                 "'in' operator requires iterable on right side (\(collection))"
             )
+        }
+    }
+
+    /// Whether two values can be the same object in Python.
+    ///
+    /// Values have no identity, so this is true for equal values of the same type.
+    /// A NaN doesn't equal itself, but the same NaN can be in two places.
+    func canBeSameObject(as other: Value) -> Bool {
+        switch (self, other) {
+        case let (.double(a), .double(b)) where a.isNaN: b.isNaN
+        case let (.string(a), .string(b)): a.isPythonEqual(to: b)
+        default: self == other
         }
     }
 

@@ -546,9 +546,10 @@ public enum Tests {
         )
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
-        // Values have no identity, so equal values of the same type count as the same object.
+        // Jinja2 makes a new object for each name or attribute that is undefined.
+        if a.isUndefined, b.isUndefined { return false }
         // As in Python, `1 is sameas true` and `1 is sameas 1.0` are false.
-        return a == b
+        return a.canBeSameObject(as: b)
     }
 
     /// Tests if the input is in a sequence.
