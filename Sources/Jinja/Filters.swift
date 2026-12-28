@@ -1892,12 +1892,6 @@ public enum Filters {
             ]
         )
 
-        let limit: Int?
-        switch arguments["trim_url_limit"]! {
-        case let .int(value): limit = value
-        case .null: limit = nil
-        default: throw JinjaError.runtime("urlize filter requires an integer or none for trim_url_limit")
-        }
         // Jinja2's `urlize.rel` policy adds `noopener`.
         var relations: Set<String> = ["noopener"]
         if case let .string(rel) = arguments["rel"] {
@@ -1920,10 +1914,10 @@ public enum Filters {
         let linker = try URLLinker(
             attributes: " rel=\"\(htmlEscape(relations.sorted().joined(separator: " ")))\""
                 + (target.map { " target=\"\(htmlEscape($0))\"" } ?? ""),
-            limit: limit,
+            limit: arguments["trim_url_limit"]!,
             schemes: schemes
         )
-        return .string(linker.link(htmlEscape(softString(args.first))))
+        return .string(try linker.link(htmlEscape(softString(args.first))))
     }
 
     /// Dictionary of all built-in filters available for use in templates.
