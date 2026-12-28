@@ -596,7 +596,11 @@ extension Value: CustomStringConvertible {
     /// and floats use Python's shortest round-trip form.
     /// A function keeps its ``description``,
     /// because Python's representation of a function shows its memory address.
-    var pythonRepr: String {
+    var pythonRepr: String { pythonRepr(inside: []) }
+
+    /// - Parameter namespaces: The identities of the namespaces that contain this value.
+    ///   Python prints a namespace inside itself as `<Namespace {...}>`.
+    private func pythonRepr(inside namespaces: Set<UUID>) -> String {
         switch self {
         case .string(let s): return s.pythonRepr
         case .double(let n):
@@ -608,12 +612,15 @@ extension Value: CustomStringConvertible {
         case .null: return "None"
         case .undefined: return "Undefined"
         case .array(let a):
-            return "[\(a.map(\.pythonRepr).joined(separator: ", "))]"
+            return "[\(a.map { $0.pythonRepr(inside: namespaces) }.joined(separator: ", "))]"
         case .object(let o):
             if let namespace = Namespace.get(o) {
-                return "<Namespace \(Value.object(namespace.attributes).pythonRepr)>"
+                guard !namespaces.contains(namespace.identity) else { return "<Namespace {...}>" }
+                let attributes = Value.object(namespace.attributes)
+                return "<Namespace \(attributes.pythonRepr(inside: namespaces.union([namespace.identity])))>"
             }
-            return "{\(o.map { "\(Value($0.key).pythonRepr): \($0.value.pythonRepr)" }.joined(separator: ", "))}"
+            let items = o.map { "\(Value($0.key).pythonRepr): \($0.value.pythonRepr(inside: namespaces))" }
+            return "{\(items.joined(separator: ", "))}"
         case .function: return description
         case .macro(let m): return "<Macro \(m.name.pythonRepr)>"
         }

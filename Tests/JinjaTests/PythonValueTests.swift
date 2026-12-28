@@ -203,4 +203,32 @@ struct PythonValueTests {
     func nanOrder(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let containedNamespaceCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{% set n = namespace(a=1) %}{% set n.b = n %}{{ n }}|{{ [n] }}|{{ n|pprint }}|{{ n|string|length }}",
+            output:
+                "<Namespace {'a': 1, 'b': <Namespace {...}>}>|[<Namespace {'a': 1, 'b': <Namespace {...}>}>]|<Namespace {'a': 1, 'b': <Namespace {...}>}>|44"
+        ),
+        Jinja2Case(
+            template: "{% set n = namespace() %}{% set n.b = [n] %}{% set n.c = {'k': n} %}{{ n }}",
+            output: "<Namespace {'b': [<Namespace {...}>], 'c': {'k': <Namespace {...}>}}>"
+        ),
+        Jinja2Case(
+            template:
+                "{% set n = namespace(z=1) %}{% set m = namespace(n=n) %}{% set n.m = m %}{{ n }}|{{ m.n.z }}|{{ [n, n] == [n, n] }}",
+            output: "<Namespace {'z': 1, 'm': <Namespace {'n': <Namespace {...}>}>}>|1|True"
+        ),
+        Jinja2Case(
+            template:
+                "{% set n = namespace() %}{% for i in range(40) %}{% set n.a = n %}{% set n.b = n %}{% endfor %}{{ n }}",
+            output: "<Namespace {'a': <Namespace {...}>, 'b': <Namespace {...}>}>"
+        ),
+    ]
+
+    @Test("a namespace inside itself prints as {...}", arguments: containedNamespaceCases)
+    func containedNamespace(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

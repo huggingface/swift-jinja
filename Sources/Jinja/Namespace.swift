@@ -9,7 +9,7 @@ import Foundation
 struct Namespace: Hashable, Sendable {
     private static let markerKey = ObjectKey.string("\0jinja.namespace")
 
-    private let identity = UUID()
+    let identity = UUID()
     var attributes: OrderedDictionary<ObjectKey, Value>
 
     var value: Value {
