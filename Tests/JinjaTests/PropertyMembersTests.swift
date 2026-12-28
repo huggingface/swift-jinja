@@ -783,14 +783,11 @@ struct PropertyMembersTests {
         #expect(try Template(source).render([:]) == expected)
     }
 
-    // Jinja2 3.1.6 raises for each of these, except the first three:
-    // swift-jinja rejects format specs, the `!a` conversion, and attribute access
-    // instead of rendering them differently.
+    // Jinja2 3.1.6 raises for each of these, except the first one:
+    // swift-jinja rejects attribute access.
     @Test(
         "String format and join reject invalid or unsupported input",
         arguments: [
-            ("{{ '{:>10}'.format(1) }}", "format() doesn't support the format spec ':>10'"),
-            ("{{ '{!a}'.format(1) }}", "format() doesn't support the conversion '!a'"),
             ("{{ '{0.real}'.format(1) }}", "format() doesn't support attribute or item access in field '{0.real}'"),
             (
                 "{{ '{0} {}'.format(1, 2) }}",

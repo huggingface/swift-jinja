@@ -58,6 +58,22 @@ extension String {
         return parts
     }
 
+    /// Removes code points from the ends of the string, as Python's `str.strip` does.
+    ///
+    /// - Parameter characters: The code points to remove, or `nil` for whitespace.
+    func pythonStripped(_ characters: String?, start: Bool = true, end: Bool = true) -> String {
+        let set = characters.map { Set($0.unicodeScalars) }
+        func isRemoved(_ scalar: Unicode.Scalar) -> Bool {
+            set?.contains(scalar) ?? scalar.isPythonWhitespace
+        }
+        var scalars = unicodeScalars[...]
+        if start { scalars = scalars.drop(while: isRemoved) }
+        if end {
+            while let last = scalars.last, isRemoved(last) { scalars.removeLast() }
+        }
+        return String(scalars)
+    }
+
     /// The UTF-8 offsets where a string that isn't empty occurs, without overlaps.
     private func utf8Offsets(of other: String, limit: Int?) -> [Int] {
         let limit = limit ?? .max

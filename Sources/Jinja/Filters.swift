@@ -733,46 +733,19 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        _ = try resolveCallArguments(
-            args: [],
-            kwargs: kwargs,
-            parameters: [],
-            defaults: [:]
-        )
-
-        let formatString = softString(args.first)
         let formatArgs = Array(args.dropFirst())
-        guard !formatArgs.isEmpty else {
-            return .string(formatString)
+        guard formatArgs.isEmpty || kwargs.isEmpty else {
+            throw JinjaError.runtime("can't handle positional and keyword arguments at the same time")
         }
-
-        var result = ""
-        var formatIdx = formatString.startIndex
-        var argIdx = 0
-        while formatIdx < formatString.endIndex {
-            let char = formatString[formatIdx]
-            if char == "%", argIdx < formatArgs.count {
-                let nextIdx = formatString.index(after: formatIdx)
-                if nextIdx < formatString.endIndex {
-                    let specifier = formatString[nextIdx]
-                    if specifier == "s" {
-                        result += formatArgs[argIdx].description
-                        argIdx += 1
-                    } else {
-                        result.append("%")
-                        result.append(specifier)
-                    }
-                    formatIdx = formatString.index(after: nextIdx)
-                } else {
-                    result.append("%")
-                    formatIdx = nextIdx
-                }
-            } else {
-                result.append(char)
-                formatIdx = formatString.index(after: formatIdx)
-            }
-        }
-        return .string(result)
+        // Keep the order of the call's keyword arguments, which `%s` can print.
+        let arguments = Globals.inCallOrder(kwargs, env)
+        return .string(
+            try pythonPercentFormat(
+                string: softString(args.first),
+                args: formatArgs,
+                kwargs: OrderedDictionary(uniqueKeysWithValues: arguments)
+            )
+        )
     }
 
     /// Wraps text to a specified width.
