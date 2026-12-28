@@ -210,6 +210,19 @@ internal func repeatedString(_ string: String, count: Int) throws -> String {
     return String(repeating: string, count: count)
 }
 
+/// Repeats the items of an array, as Python's `list * int` does,
+/// with the limit of ``repeatedArray(_:count:)``.
+internal func repeatedItems(_ items: [Value], count: Int) throws -> [Value] {
+    guard count > 0, !items.isEmpty else { return [] }
+    let (total, overflow) = items.count.multipliedReportingOverflow(by: count)
+    // Check the size of the result before allocating any of it.
+    var result = try repeatedArray(Value.null, count: overflow ? .max : total)
+    for index in result.indices {
+        result[index] = items[index % items.count]
+    }
+    return result
+}
+
 /// Returns an array of an element repeated `count` times, as Python's `list * int` does.
 ///
 /// A count of zero or less gives an empty array.
@@ -229,6 +242,71 @@ internal func repeatedArray<Element>(_ element: Element, count: Int) throws -> [
         )
     }
     return Array(repeating: element, count: count)
+}
+
+/// Divides two integers and rounds once, as Python's `/` does.
+///
+/// Converting the operands to `Double` first rounds those above 2^53,
+/// which can change the result.
+/// - Precondition: The divisor isn't zero.
+internal func quotient(_ dividend: Int, _ divisor: Int) -> Double {
+    let exact = 1 << 53
+    // Zero over a negative integer is -0.0.
+    if dividend == 0 || (-exact ... exact).contains(dividend) && (-exact ... exact).contains(divisor) {
+        return Double(dividend) / Double(divisor)
+    }
+    // Shift both magnitudes until their top bit is set, so that their quotient is above 1/2 and below 2,
+    // and compute 64 bits of its fraction.
+    let (a, b) = (dividend.magnitude, divisor.magnitude)
+    let (shiftA, shiftB) = (a.leadingZeroBitCount, b.leadingZeroBitCount)
+    let (whole, rest) = (a << shiftA).quotientAndRemainder(dividingBy: b << shiftB)
+    let (fraction, remainder) = (b << shiftB).dividingFullWidth((high: rest, low: 0))
+    // Keep the top 64 bits, and set the last one if any later bit is set,
+    // so that converting to `Double` rounds correctly.
+    var bits = fraction
+    var exponent = -64
+    if whole == 1 {
+        bits = 1 << 63 | fraction >> 1 | fraction & 1
+        exponent = -63
+    }
+    if remainder != 0 { bits |= 1 }
+    let magnitude = Double(sign: .plus, exponent: exponent + shiftB - shiftA, significand: Double(bits))
+    return (dividend < 0) != (divisor < 0) ? -magnitude : magnitude
+}
+
+/// Raises a double to a power, as Python's `**` does for floats.
+///
+/// - Throws: `JinjaError.runtime` for zero to a negative power,
+///   or if the result of two finite numbers is too large.
+internal func floatPower(_ base: Double, _ exponent: Double) throws -> Double {
+    let result = pow(base, exponent)
+    if result.isInfinite, base.isFinite, exponent.isFinite {
+        throw JinjaError.runtime(
+            base == 0
+                ? "Zero can't be raised to a negative power"
+                : "The result of \(base) ** \(exponent) is too large"
+        )
+    }
+    return result
+}
+
+/// Divides as Python's `//` and `%` do for floats:
+/// the quotient is rounded down, and the remainder has the sign of the divisor.
+internal func floorDivision(_ dividend: Double, _ divisor: Double) throws -> (quotient: Double, remainder: Double) {
+    guard divisor != 0 else { throw JinjaError.runtime("Division by zero") }
+    var remainder = fmod(dividend, divisor)
+    var quotient = (dividend - remainder) / divisor
+    if remainder == 0 {
+        remainder = Double(signOf: divisor, magnitudeOf: 0)
+    } else if (divisor < 0) != (remainder < 0) {
+        remainder += divisor
+        quotient -= 1
+    }
+    guard quotient != 0 else {
+        return (Double(signOf: dividend / divisor, magnitudeOf: 0), remainder)
+    }
+    let floored = floor(quotient)
+    return (quotient - floored > 0.5 ? floored + 1 : floored, remainder)
 }
 
 /// Converts a double to an integer, rounding toward zero as Python's `int()` does.

@@ -74,24 +74,6 @@ struct ArithmeticOverflowTests {
             template: "{{ (-9223372036854775807 - 1) // -1 }}",
             expected: "Integer overflow in -9223372036854775808 // -1"
         ),
-        // 1e+300
-        Case(
-            template: "{{ x // 1 }}",
-            context: ["x": .double(1e300)],
-            expected: "Cannot convert 1e+300 to an integer"
-        ),
-        // 9.999999999999999e+299
-        Case(
-            template: "{{ 1 // x }}",
-            context: ["x": .double(1e-300)],
-            expected: "Cannot convert 9.999999999999999e+299 to an integer"
-        ),
-        // nan
-        Case(
-            template: "{{ x // 2 }}",
-            context: ["x": .double(.nan)],
-            expected: "Cannot convert nan to an integer"
-        ),
         // OverflowError: cannot convert float infinity to integer
         Case(
             template: "{{ x | int }}",

@@ -228,6 +228,9 @@ public enum Value: Sendable {
     /// - Throws: `JinjaError.runtime` if the values cannot be added
     public func add(with other: Value) throws -> Value {
         switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        case (.boolean, .boolean), (.boolean, .int), (.boolean, .double), (.int, .boolean), (.double, .boolean):
+            return try booleanAsInt.add(with: other.booleanAsInt)
         case let (.int(a), .int(b)):
             return .int(try checkedInt(a.addingReportingOverflow(b), "\(a) + \(b)"))
         case let (.double(a), .double(b)):
@@ -249,23 +252,11 @@ public enum Value: Sendable {
         }
     }
 
-    /// Concatenates two values.
+    /// Joins the strings of two values, as Jinja2's `~` operator does.
     /// - Parameters:
     ///   - other: The value to concatenate to the current value
-    /// - Throws: `JinjaError.runtime` if the values cannot be concatenated
     public func concatenate(with other: Value) throws -> Value {
-        switch (self, other) {
-        case let (.string(a), .string(b)):
-            return .string(a + b)
-        case let (.string(a), b):
-            return .string(a + b.description)
-        case let (a, .string(b)):
-            return .string(a.description + b)
-        default:
-            throw JinjaError.runtime(
-                "Cannot concatenate values of different types (\(self) and \(other))"
-            )
-        }
+        .string(description + other.description)
     }
 
     /// Subtracts another value from the current value.
@@ -273,7 +264,8 @@ public enum Value: Sendable {
     ///   - other: The value to subtract from the current value
     /// - Throws: `JinjaError.runtime` if the values cannot be subtracted
     public func subtract(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             return .int(try checkedInt(a.subtractingReportingOverflow(b), "\(a) - \(b)"))
         case let (.double(a), .double(b)):
@@ -292,7 +284,8 @@ public enum Value: Sendable {
     ///   - other: The value to multiply the current value by
     /// - Throws: `JinjaError.runtime` if the values cannot be multiplied
     public func multiply(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             return .int(try checkedInt(a.multipliedReportingOverflow(by: b), "\(a) * \(b)"))
         case let (.double(a), .double(b)):
@@ -306,6 +299,8 @@ public enum Value: Sendable {
             return .string(try repeatedString(s, count: n))
         case let (.int(n), .string(s)):
             return .string(try repeatedString(s, count: n))
+        case let (.array(items), .int(n)), let (.int(n), .array(items)):
+            return .array(try repeatedItems(items, count: n))
         default:
             throw JinjaError.runtime("Cannot multiply values of these types (\(self) and \(other))")
         }
@@ -316,10 +311,11 @@ public enum Value: Sendable {
     ///   - other: The value to divide the current value by
     /// - Throws: `JinjaError.runtime` if the values cannot be divided
     public func divide(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             guard b != 0 else { throw JinjaError.runtime("Division by zero") }
-            return .double(Double(a) / Double(b))
+            return .double(quotient(a, b))
         case let (.double(a), .double(b)):
             guard b != 0 else { throw JinjaError.runtime("Division by zero") }
             return .double(a / b)
@@ -339,15 +335,22 @@ public enum Value: Sendable {
     ///   - other: The value to compute the modulo of the current value by
     /// - Throws: `JinjaError.runtime` if the values cannot be moduloed
     public func modulo(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             guard b != 0 else { throw JinjaError.runtime("Modulo by zero") }
             // `Int.min % -1` overflows in Swift; the remainder is 0.
             let remainder = a.remainderReportingOverflow(dividingBy: b).partialValue
             // Python's `%` takes the sign of the divisor; Swift's takes the sign of the dividend.
             return .int(remainder != 0 && (remainder < 0) != (b < 0) ? remainder + b : remainder)
+        case let (.double(a), .double(b)):
+            return .double(try floorDivision(a, b).remainder)
+        case let (.int(a), .double(b)):
+            return .double(try floorDivision(Double(a), b).remainder)
+        case let (.double(a), .int(b)):
+            return .double(try floorDivision(a, Double(b)).remainder)
         default:
-            throw JinjaError.runtime("Modulo operation requires integers (\(self) and \(other))")
+            throw JinjaError.runtime("Modulo operation requires numbers (\(self) and \(other))")
         }
     }
 
@@ -356,7 +359,8 @@ public enum Value: Sendable {
     ///   - other: The value to compute the floor division of the current value by
     /// - Throws: `JinjaError.runtime` if the values cannot be floor divided
     public func floorDivide(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             guard b != 0 else { throw JinjaError.runtime("Division by zero") }
             // Swift's integer division truncates toward zero; Python's `//` floors.
@@ -364,14 +368,11 @@ public enum Value: Sendable {
             let flooring = a % b != 0 && (a < 0) != (b < 0)
             return .int(flooring ? quotient - 1 : quotient)
         case let (.double(a), .double(b)):
-            guard b != 0 else { throw JinjaError.runtime("Division by zero") }
-            return .int(try truncatedInt(floor(a / b)))
+            return .double(try floorDivision(a, b).quotient)
         case let (.int(a), .double(b)):
-            guard b != 0 else { throw JinjaError.runtime("Division by zero") }
-            return .int(try truncatedInt(floor(Double(a) / b)))
+            return .double(try floorDivision(Double(a), b).quotient)
         case let (.double(a), .int(b)):
-            guard b != 0 else { throw JinjaError.runtime("Division by zero") }
-            return .int(try truncatedInt(floor(a / Double(b))))
+            return .double(try floorDivision(a, Double(b)).quotient)
         default:
             throw JinjaError.runtime(
                 "Cannot floor divide non-numeric values (\(self) and \(other))"
@@ -384,10 +385,11 @@ public enum Value: Sendable {
     ///   - other: The value to raise the current value to the power of
     /// - Throws: `JinjaError.runtime` if the values cannot be raised to a power
     public func power(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             guard b >= 0 else {
-                return .double(pow(Double(a), Double(b)))
+                return .double(try floatPower(Double(a), Double(b)))
             }
             // Exponentiation by squaring, which is exact where `pow` on doubles is not.
             var result = 1
@@ -404,11 +406,11 @@ public enum Value: Sendable {
             }
             return .int(result)
         case let (.double(a), .double(b)):
-            return .double(pow(a, b))
+            return .double(try floatPower(a, b))
         case let (.int(a), .double(b)):
-            return .double(pow(Double(a), b))
+            return .double(try floatPower(Double(a), b))
         case let (.double(a), .int(b)):
-            return .double(pow(a, Double(b)))
+            return .double(try floatPower(a, Double(b)))
         default:
             throw JinjaError.runtime(
                 "Cannot raise non-numeric values to a power (\(self) and \(other))"
@@ -416,26 +418,47 @@ public enum Value: Sendable {
         }
     }
 
-    /// Compares the current value to another value.
+    /// Compares the current value to another value, as Python's `<` does.
+    ///
+    /// Two `none` or two undefined values have no order, so comparing them throws,
+    /// but they are equal as items of two lists.
+    /// A NaN has no order either, and compares as equal here.
     /// - Parameters:
     ///   - other: The value to compare the current value to
     /// - Throws: `JinjaError.runtime` if the values cannot be compared
     public func compare(to other: Value) throws -> Int {
+        try order(relativeTo: other) ?? 0
+    }
+
+    /// Whether the order of this value and another satisfies a condition on ``compare(to:)``,
+    /// which is false if a NaN decides the order, as in Python.
+    func isOrdered(with other: Value, _ condition: (Int) -> Bool) throws -> Bool {
+        try order(relativeTo: other).map(condition) ?? false
+    }
+
+    /// The result of ``compare(to:)``, or `nil` if a NaN decides it.
+    private func order(relativeTo other: Value) throws -> Int? {
         switch (self, other) {
         case let (.int(a), .int(b)):
             return a < b ? -1 : a > b ? 1 : 0
         case let (.double(a), .double(b)):
-            return a < b ? -1 : a > b ? 1 : 0
+            return a < b ? -1 : a > b ? 1 : a == b ? 0 : nil
         case let (.int(a), .double(b)):
             return Self.compareExactly(a, b)
         case let (.double(a), .int(b)):
-            return -Self.compareExactly(b, a)
+            return Self.compareExactly(b, a).map { -$0 }
         case let (.string(a), .string(b)):
             return a < b ? -1 : a > b ? 1 : 0
         case (.boolean, .boolean), (.boolean, .int), (.boolean, .double),
             (.int, .boolean), (.double, .boolean):
             // Python orders booleans as the integers 0 and 1.
-            return try booleanAsInt.compare(to: other.booleanAsInt)
+            return try booleanAsInt.order(relativeTo: other.booleanAsInt)
+        case let (.array(a), .array(b)):
+            // Python compares lists by their first items that aren't equal, or else by length.
+            for (left, right) in zip(a, b) where !left.isEquivalent(to: right) {
+                return try left.order(relativeTo: right)
+            }
+            return a.count < b.count ? -1 : a.count > b.count ? 1 : 0
         default:
             throw JinjaError.runtime(
                 "Cannot compare values of different types (\(self) and \(other))"
@@ -448,9 +471,9 @@ public enum Value: Sendable {
     /// Converting a large integer to a double can round it to an adjacent value,
     /// so this compares the integer with the double's integral part instead,
     /// and then with its fractional part.
-    /// A NaN compares as equal, as it does in the other numeric cases.
-    private static func compareExactly(_ a: Int, _ b: Double) -> Int {
-        if b.isNaN { return 0 }
+    /// The result is `nil` for NaN, which has no order.
+    private static func compareExactly(_ a: Int, _ b: Double) -> Int? {
+        if b.isNaN { return nil }
         // Double(Int.max) is 2^63, the first double above every Int.
         if b >= Double(Int.max) { return -1 }
         if b < Double(Int.min) { return 1 }
@@ -469,17 +492,15 @@ public enum Value: Sendable {
         switch collection {
         case .undefined:
             return false
-        case .null:
-            return false
         case let .array(items):
-            return items.contains { self == $0 || self.isEquivalent(to: $0) }
+            return items.contains { self.canBeSameObject(as: $0) || self.isEquivalent(to: $0) }
         case let .string(str):
             guard case let .string(substr) = self else { return false }
             guard !substr.isEmpty else { return true }  // '' in 'abc' -> true
             return str.contains(substr)
         case let .object(dict):
             try Namespace.requireMapping(dict)
-            guard let key = ObjectKey(self) else { return false }
+            guard let key = ObjectKey(equalTo: self) else { return false }
             return dict.keys.contains(key)
 
         default:
@@ -489,11 +510,24 @@ public enum Value: Sendable {
         }
     }
 
+    /// Whether two values can be the same object in Python.
+    ///
+    /// Values have no identity, so this is true for equal values of the same type.
+    /// A NaN doesn't equal itself, but the same NaN can be in two places.
+    func canBeSameObject(as other: Value) -> Bool {
+        switch (self, other) {
+        case let (.double(a), .double(b)) where a.isNaN: b.isNaN
+        case let (.string(a), .string(b)): a.isPythonEqual(to: b)
+        default: self == other
+        }
+    }
+
     /// Checks if the current value is equivalent to another value.
     ///
     /// This is similar to `==`, but compares numbers as Python does:
     /// an `Int` and a `Double` are equivalent if they represent the same number,
     /// and `true` and `false` are equivalent to 1 and 0.
+    /// The order of an object's keys doesn't matter.
     ///
     /// - Parameters:
     ///   - other: The value to compare for equivalence.
@@ -527,13 +561,8 @@ public enum Value: Sendable {
         case let (.object(a), .object(b)):
             if let namespace = Namespace.get(a) { return namespace == Namespace.get(b) }
             if Namespace.get(b) != nil { return false }
-            guard a.count == b.count else { return false }
-            for ((keyA, valueA), (keyB, valueB)) in zip(a, b) {
-                if keyA != keyB || !valueA.isEquivalent(to: valueB) {
-                    return false
-                }
-            }
-            return true
+            return a.count == b.count
+                && a.allSatisfy { key, value in b[key].map(value.isEquivalent) ?? false }
         case let (.macro(a), .macro(b)):
             return a == b
         default:
@@ -550,9 +579,8 @@ extension Value: CustomStringConvertible {
     public var description: String {
         switch self {
         case .string(let s): return s
-        case .double(let n): return String(n)
         case .int(let i): return String(i)
-        case .boolean, .null, .array, .object, .macro: return pythonRepr
+        case .double, .boolean, .null, .array, .object, .macro: return pythonRepr
         case .undefined: return ""
         case .function: return "[Function]"
         }
@@ -566,7 +594,11 @@ extension Value: CustomStringConvertible {
     /// and floats use Python's shortest round-trip form.
     /// A function keeps its ``description``,
     /// because Python's representation of a function shows its memory address.
-    var pythonRepr: String {
+    var pythonRepr: String { pythonRepr(inside: []) }
+
+    /// - Parameter namespaces: The identities of the namespaces that contain this value.
+    ///   Python prints a namespace inside itself as `<Namespace {...}>`.
+    private func pythonRepr(inside namespaces: Set<UUID>) -> String {
         switch self {
         case .string(let s): return s.pythonRepr
         case .double(let n):
@@ -578,12 +610,15 @@ extension Value: CustomStringConvertible {
         case .null: return "None"
         case .undefined: return "Undefined"
         case .array(let a):
-            return "[\(a.map(\.pythonRepr).joined(separator: ", "))]"
+            return "[\(a.map { $0.pythonRepr(inside: namespaces) }.joined(separator: ", "))]"
         case .object(let o):
             if let namespace = Namespace.get(o) {
-                return "<Namespace \(Value.object(namespace.attributes).pythonRepr)>"
+                guard !namespaces.contains(namespace.identity) else { return "<Namespace {...}>" }
+                let attributes = Value.object(namespace.attributes)
+                return "<Namespace \(attributes.pythonRepr(inside: namespaces.union([namespace.identity])))>"
             }
-            return "{\(o.map { "\(Value($0.key).pythonRepr): \($0.value.pythonRepr)" }.joined(separator: ", "))}"
+            let items = o.map { "\(Value($0.key).pythonRepr): \($0.value.pythonRepr(inside: namespaces))" }
+            return "{\(items.joined(separator: ", "))}"
         case .function: return description
         case .macro(let m): return "<Macro \(m.name.pythonRepr)>"
         }
@@ -894,6 +929,18 @@ public enum ObjectKey: Hashable, Sendable {
             self = .int(boolean ? 1 : 0)
         default:
             return nil
+        }
+    }
+
+    /// Creates the key that equals a value, to find it in a dictionary.
+    ///
+    /// In Python, `1.0` finds the key `1`, because the two are equal.
+    init?(equalTo value: Value) {
+        if case let .double(double) = value {
+            guard let int = Int(exactly: double) else { return nil }
+            self = .int(int)
+        } else {
+            self.init(value)
         }
     }
 

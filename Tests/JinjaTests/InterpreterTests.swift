@@ -16,7 +16,7 @@ struct InterpreterTests {
         @Test("Floor division with mixed types")
         func floorDivisionMixed() throws {
             let result = try Interpreter.evaluateBinaryValues(.floorDivide, .double(20.5), .int(7))
-            #expect(result == .int(2))
+            #expect(result == .double(2))
         }
 
         /// Expected strings were rendered with jinja2 3.1.6.

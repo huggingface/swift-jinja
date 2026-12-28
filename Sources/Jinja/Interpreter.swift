@@ -332,6 +332,9 @@ enum Interpreter {
             let value = try evaluateExpression(operand, env: env)
             return try evaluateUnaryValue(op, value)
 
+        case .binary(.add, _, _), .binary(.concat, _, _):
+            return try evaluateJoin(expr, env: env).value
+
         case let .binary(op, left, right):
             let leftValue = try evaluateExpression(left, env: env)
 
@@ -431,6 +434,31 @@ enum Interpreter {
             let value = try evaluateExpression(array, env: env)
             return try evaluateSlice(value: value, start: start, stop: stop, step: step, env: env)
         }
+    }
+
+    /// Evaluates `+` or `~`, or another operand of these operators.
+    ///
+    /// `+` joins a string with a value of any type, which Python refuses.
+    /// In `1 ~ 2 + 3`, that would hide a mistake in arithmetic,
+    /// so `+` is strict if a `~` in its operands made a string from two other values.
+    private static func evaluateJoin(
+        _ expression: Expression,
+        env: Environment
+    ) throws -> (value: Value, isStrict: Bool) {
+        guard case let .binary(op, leftExpression, rightExpression) = expression, op == .add || op == .concat else {
+            return (try evaluateExpression(expression, env: env), false)
+        }
+        let left = try evaluateJoin(leftExpression, env: env)
+        let right = try evaluateJoin(rightExpression, env: env)
+        let isStrict = left.isStrict || right.isStrict
+        let areStrings = (left.value.isString, right.value.isString)
+        if op == .concat {
+            return (try left.value.concatenate(with: right.value), isStrict || areStrings == (false, false))
+        }
+        guard !isStrict || areStrings == (true, true) else {
+            throw JinjaError.runtime("Cannot add values of different types (\(left.value) and \(right.value))")
+        }
+        return (try left.value.add(with: right.value), isStrict)
     }
 
     /// Synchronous statement execution with output
@@ -703,7 +731,7 @@ enum Interpreter {
         case .identifier(let name):
             env[name] = value
         case .tuple(let expressions):
-            guard case let .array(values) = value else {
+            guard let values = try unpackedValues(of: value) else {
                 throw JinjaError.runtime("Cannot unpack non-array value for tuple assignment.")
             }
             guard expressions.count == values.count else {
@@ -841,13 +869,13 @@ enum Interpreter {
         case .notEqual:
             return .boolean(!left.isEquivalent(to: right))
         case .less:
-            return .boolean(try left.compare(to: right) < 0)
+            return .boolean(try left.isOrdered(with: right) { $0 < 0 })
         case .lessEqual:
-            return .boolean(try left.compare(to: right) <= 0)
+            return .boolean(try left.isOrdered(with: right) { $0 <= 0 })
         case .greater:
-            return .boolean(try left.compare(to: right) > 0)
+            return .boolean(try left.isOrdered(with: right) { $0 > 0 })
         case .greaterEqual:
-            return .boolean(try left.compare(to: right) >= 0)
+            return .boolean(try left.isOrdered(with: right) { $0 >= 0 })
         case .and:
             return left.isTruthy ? right : left
         case .or:
@@ -864,7 +892,8 @@ enum Interpreter {
         case .not:
             return .boolean(!value.isTruthy)
         case .minus:
-            switch value {
+            // Python's booleans are the integers 0 and 1.
+            switch value.booleanAsInt {
             case let .double(n):
                 return .double(-n)
             case let .int(i):
@@ -873,9 +902,9 @@ enum Interpreter {
                 throw JinjaError.runtime("Cannot negate non-numeric value")
             }
         case .plus:
-            switch value {
-            case .double, .int:
-                return value
+            switch value.booleanAsInt {
+            case let number where number.isInt || number.isDouble:
+                return number
             default:
                 throw JinjaError.runtime("Cannot apply unary plus to non-numeric value")
             }
@@ -895,11 +924,9 @@ enum Interpreter {
             }
             return arr[safeIndex]
 
-        case let (.object(obj), .string(key)):
-            return (Namespace.get(obj)?.attributes ?? obj)[.string(key)] ?? .undefined
-
-        case let (.object(obj), .int(key)):
-            return (Namespace.get(obj)?.attributes ?? obj)[.int(key)] ?? .undefined
+        case let (.object(obj), key):
+            guard let key = ObjectKey(equalTo: key) else { return .undefined }
+            return (Namespace.get(obj)?.attributes ?? obj)[key] ?? .undefined
 
         case let (.string(str), .int(index)):
             let safeIndex = index < 0 ? str.count + index : index
@@ -955,6 +982,15 @@ enum Interpreter {
         throw JinjaError.runtime("Unknown filter: \(filterName)")
     }
 
+    /// The values that Python unpacks a value into, or `nil` if it can't unpack the value.
+    private static func unpackedValues(of value: Value) throws -> [Value]? {
+        if case let .object(object) = value, Filters.isGroup(object) {
+            // As in `{% for city, users in users|groupby('city') %}`.
+            return Array(object.values)
+        }
+        return try Filters.iterableItems(value)
+    }
+
     /// Assigns an item of a for loop to the loop variables.
     private static func bindLoopVariables(
         _ loopVar: Statement.LoopVar,
@@ -965,8 +1001,7 @@ enum Interpreter {
         case let .single(varName):
             env[varName] = item
         case let .tuple(varNames):
-            // Arrays unpack by position, as in Python.
-            guard case let .array(values) = item else {
+            guard let values = try unpackedValues(of: item) else {
                 throw JinjaError.runtime(
                     "Cannot unpack \(typeName(of: item)) into \(varNames.count) loop variables"
                 )
@@ -1152,10 +1187,19 @@ enum Interpreter {
         let stopVal = try stop.map { try evaluateExpression($0, env: env) }
         let stepVal = try step.map { try evaluateExpression($0, env: env) }
 
+        // Python slices sequences by integers and `none`, and refuses anything else.
+        guard value.isArray || value.isString else {
+            throw JinjaError.runtime("Slice requires array or string, not \(typeName(of: value))")
+        }
+        let bounds = [startVal, stopVal, stepVal].map { ($0 ?? .null).booleanAsInt }
+        if let bound = bounds.first(where: { !$0.isInt && !$0.isNull }) {
+            throw JinjaError.runtime("Slice bounds must be integers or none, not \(typeName(of: bound))")
+        }
+
         let step: Int
-        if let s = stepVal, case let .int(val) = s {
-            if val == 0 { throw JinjaError.runtime("Slice step cannot be zero") }
-            step = val
+        if case let .int(value) = bounds[2] {
+            if value == 0 { throw JinjaError.runtime("Slice step cannot be zero") }
+            step = value
         } else {
             step = 1
         }
@@ -1164,7 +1208,7 @@ enum Interpreter {
         case .array(let items):
             let count = items.count
 
-            let (startIdx, stopIdx) = sliceIndices(start: startVal, stop: stopVal, step: step, count: count)
+            let (startIdx, stopIdx) = sliceIndices(start: bounds[0], stop: bounds[1], step: step, count: count)
 
             var result: [Value] = []
             for i in stride(from: startIdx, to: stopIdx, by: step) {
@@ -1177,7 +1221,7 @@ enum Interpreter {
         case .string(let str):
             let count = str.count
 
-            let (startIdx, stopIdx) = sliceIndices(start: startVal, stop: stopVal, step: step, count: count)
+            let (startIdx, stopIdx) = sliceIndices(start: bounds[0], stop: bounds[1], step: step, count: count)
 
             if step == 1 {
                 // A contiguous run of characters; offset each bound once.

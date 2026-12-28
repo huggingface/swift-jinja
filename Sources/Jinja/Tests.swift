@@ -139,7 +139,7 @@ public enum Tests {
         )
 
         guard let input = arguments["value"] else { return false }
-        switch integerForBoolean(input) {
+        switch input.booleanAsInt {
         case let .int(num):
             return num % 2 == 0
         case let .double(num):
@@ -164,7 +164,7 @@ public enum Tests {
         )
 
         guard let input = arguments["value"] else { return false }
-        switch integerForBoolean(input) {
+        switch input.booleanAsInt {
         case let .int(num):
             return num % 2 != 0
         case let .double(num):
@@ -192,7 +192,7 @@ public enum Tests {
         guard let value = arguments["value"], let divisor = arguments["divisor"] else {
             return false
         }
-        switch (integerForBoolean(value), integerForBoolean(divisor)) {
+        switch (value.booleanAsInt, divisor.booleanAsInt) {
         case let (.int(a), .int(b)):
             // `Int.min % -1` overflows in Swift; the remainder is 0.
             return b != 0 && a.remainderReportingOverflow(dividingBy: b).partialValue == 0
@@ -206,14 +206,6 @@ public enum Tests {
             return false
         }
     }
-
-    /// Returns a Boolean as the integer 1 or 0, and other values unchanged.
-    private static func integerForBoolean(_ value: Value) -> Value {
-        if case let .boolean(flag) = value { return .int(flag ? 1 : 0) }
-        return value
-    }
-
-    // MARK: - Comparison Tests
 
     /// Tests if a == b.
     @Sendable public static func eq(
@@ -261,7 +253,7 @@ public enum Tests {
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
-            return try a.compare(to: b) > 0
+            return try a.isOrdered(with: b) { $0 > 0 }
         } catch {
             return false
         }
@@ -281,7 +273,7 @@ public enum Tests {
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
-            return try a.compare(to: b) >= 0
+            return try a.isOrdered(with: b) { $0 >= 0 }
         } catch {
             return false
         }
@@ -301,7 +293,7 @@ public enum Tests {
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
-            return try a.compare(to: b) < 0
+            return try a.isOrdered(with: b) { $0 < 0 }
         } catch {
             return false
         }
@@ -321,7 +313,7 @@ public enum Tests {
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
-            return try a.compare(to: b) <= 0
+            return try a.isOrdered(with: b) { $0 <= 0 }
         } catch {
             return false
         }
@@ -377,6 +369,18 @@ public enum Tests {
         return input.isInt
     }
 
+    /// Returns whether a value's string has cased letters and all of them have one case,
+    /// as Python's `islower()` and `isupper()` do.
+    private static func isCased(
+        _ value: Value?,
+        _ hasCase: (Unicode.Scalar.Properties) -> Bool
+    ) -> Bool {
+        let cased = (value ?? .undefined).description.unicodeScalars.map(\.properties).filter {
+            $0.isLowercase || $0.isUppercase || $0.generalCategory == .titlecaseLetter
+        }
+        return !cased.isEmpty && cased.allSatisfy(hasCase)
+    }
+
     /// Tests if a string is all lowercase.
     @Sendable public static func lower(
         _ args: [Value],
@@ -389,11 +393,7 @@ public enum Tests {
             parameters: ["value"]
         )
 
-        guard let input = arguments["value"] else { return false }
-        if case let .string(str) = input {
-            return str == str.lowercased()
-        }
-        return false
+        return isCased(arguments["value"], \.isLowercase)
     }
 
     /// Tests if a string is all uppercase.
@@ -408,11 +408,7 @@ public enum Tests {
             parameters: ["value"]
         )
 
-        guard let input = arguments["value"] else { return false }
-        if case let .string(str) = input {
-            return str == str.uppercased()
-        }
-        return false
+        return isCased(arguments["value"], \.isUppercase)
     }
 
     /// Tests if the input is true.
@@ -550,14 +546,10 @@ public enum Tests {
         )
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
-        switch (a, b) {
-        case (.boolean, _), (_, .boolean), (.null, _), (_, .null):
-            // Python's `True`, `False`, and `None` are singletons,
-            // so `1 is sameas true` is false although `1 == true`.
-            return a == b
-        default:
-            return try a.compare(to: b) == 0
-        }
+        // Jinja2 makes a new object for each name or attribute that is undefined.
+        if a.isUndefined, b.isUndefined { return false }
+        // As in Python, `1 is sameas true` and `1 is sameas 1.0` are false.
+        return a.canBeSameObject(as: b)
     }
 
     /// Tests if the input is in a sequence.
@@ -577,19 +569,8 @@ public enum Tests {
         }
 
         switch container {
-        case let .array(arr):
-            return try arr.contains { try $0.compare(to: input) == 0 }
-        case let .string(str):
-            if case let .string(searchStr) = input {
-                return str.contains(searchStr)
-            }
-            return false
-        case let .object(dict):
-            try Namespace.requireMapping(dict)
-            if let key = ObjectKey(input) {
-                return dict[key] != nil
-            }
-            return false
+        case .array, .string, .object:
+            return try input.isContained(in: container)
         default:
             return false
         }
