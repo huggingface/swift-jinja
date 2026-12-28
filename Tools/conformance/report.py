@@ -55,7 +55,7 @@ groups = collections.defaultdict(list)
 for r in rows:
     if "min" not in r:
         continue
-    groups[(r["label"] or "UNLABELED", r["class"], known.shape(r["min"]))].append(r)
+    groups[(r["label"] or "UNLABELED", r["class"], r["shape"])].append(r)
 print(f"\nMinimized cases: {sum(len(v) for v in groups.values())}; groups: {len(groups)}")
 by_label = collections.defaultdict(list)
 for (lab, cls, shp), rs in groups.items():
