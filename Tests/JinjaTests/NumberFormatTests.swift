@@ -126,6 +126,28 @@ struct NumberFormatTests {
         #expect(throws: JinjaError.self) { try Template(template).render(["x": .null]) }
     }
 
+    static let keywordCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ '%s'|format(z=1, a=2) }}|{{ ['%s']|map('format', z=1, a=2)|join }}",
+            output: "{'z': 1, 'a': 2}|{'z': 1, 'a': 2}"
+        ),
+        Jinja2Case(
+            template:
+                "{% filter format(z=1, a=2) %}%s{% endfilter %}{% set x|format(d=1, c=2) %}%s{% endset %}|{{ x }}",
+            output: "{'z': 1, 'a': 2}|{'d': 1, 'c': 2}"
+        ),
+        Jinja2Case(
+            template: "{{ '%s'|format(z='%s'|format(d=1, c=2), a=2) }}",
+            output: #"{'z': "{'d': 1, 'c': 2}", 'a': 2}"#
+        ),
+        Jinja2Case(template: "{{ '%(self)s%(args)s'|format(self=4, args=2) }}", output: "42"),
+    ]
+
+    @Test("filters keep the order of keyword arguments", arguments: keywordCases)
+    func keywordOrder(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
     /// A string that is copied for each field takes minutes here.
     @Test("many replacement fields take linear time", .timeLimit(.minutes(1)))
     func manyFields() throws {
