@@ -965,20 +965,23 @@ enum Interpreter {
         }
     }
 
-    static func evaluateTest(_ testName: String, _ argValues: [Value], env: Environment)
-        throws -> Bool
-    {
+    static func evaluateTest(
+        _ testName: String,
+        _ argValues: [Value],
+        kwargs: [String: Value] = [:],
+        env: Environment
+    ) throws -> Bool {
         // Try environment-provided tests first
         let testValue = env[testName]
         if case let .function(fn) = testValue {
-            let result = try fn(argValues, [:], env)
+            let result = try fn(argValues, kwargs, env)
             if case let .boolean(b) = result { return b }
             return result.isTruthy
         }
 
         // Fallback to built-in tests
         if let testFunction = Tests.builtIn[testName] {
-            return try testFunction(argValues, [:], env)
+            return try testFunction(argValues, kwargs, env)
         }
 
         throw JinjaError.runtime("Unknown test: \(testName)")

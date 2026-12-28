@@ -456,37 +456,50 @@ public enum Filters {
         return .array([])
     }
 
+    /// Keeps the items for which a test gives `keeping`, or whose truth is `keeping` without a test.
+    ///
+    /// The arguments after the test's name, positional and keyword, are the test's.
+    private static func filterItems(
+        _ args: [Value],
+        kwargs: [String: Value],
+        env: Environment,
+        byAttribute: Bool,
+        keeping: Bool
+    ) throws -> Value {
+        // Jinja2 doesn't read the arguments when there is nothing to test.
+        guard let value = args.first, let items = try iterableItems(value), !items.isEmpty else {
+            return .array([])
+        }
+
+        var testArgs = args.dropFirst()
+        var getter: (Value) throws -> Value = { $0 }
+        if byAttribute {
+            guard let attribute = testArgs.popFirst() else {
+                throw JinjaError.runtime("Missing parameter for attribute name")
+            }
+            getter = try attributeGetter(attribute)
+        }
+        guard let test = testArgs.popFirst() else {
+            // Like Jinja2, ignore keyword arguments without a test.
+            return .array(try items.filter { try getter($0).isTruthy == keeping })
+        }
+        guard case let .string(testName) = test else {
+            throw JinjaError.runtime("No test named \(test.pythonRepr)")
+        }
+        return .array(
+            try items.filter {
+                try Interpreter.evaluateTest(testName, [getter($0)] + testArgs, kwargs: kwargs, env: env) == keeping
+            }
+        )
+    }
+
     /// Selects items that pass a test.
     @Sendable public static func select(
         _ args: [Value],
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else {
-            return .array([])
-        }
-
-        let arguments = try resolveCallArguments(
-            // The rest of the arguments are the test's.
-            args: Array(args.dropFirst().prefix(1)),
-            kwargs: kwargs,
-            parameters: ["testname"],
-            defaults: ["testname": .null]
-        )
-
-        if case let .string(testName) = arguments["testname"] {
-            let testArgs = Array(args.dropFirst(2))
-            return try .array(
-                items.filter {
-                    try Interpreter.evaluateTest(testName, [$0] + testArgs, env: env)
-                }
-            )
-        } else {
-            // No test name provided, filter by truthiness
-            return .array(
-                items.filter { $0.isTruthy }
-            )
-        }
+        try filterItems(args, kwargs: kwargs, env: env, byAttribute: false, keeping: true)
     }
 
     /// Rejects items that pass a test.
@@ -495,31 +508,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else {
-            return .array([])
-        }
-
-        let arguments = try resolveCallArguments(
-            // The rest of the arguments are the test's.
-            args: Array(args.dropFirst().prefix(1)),
-            kwargs: kwargs,
-            parameters: ["testname"],
-            defaults: ["testname": .null]
-        )
-
-        if case let .string(testName) = arguments["testname"] {
-            let testArgs = Array(args.dropFirst(2))
-            return try .array(
-                items.filter {
-                    try !Interpreter.evaluateTest(testName, [$0] + testArgs, env: env)
-                }
-            )
-        } else {
-            // No test name provided, filter by falsy values
-            return .array(
-                items.filter { !$0.isTruthy }
-            )
-        }
+        try filterItems(args, kwargs: kwargs, env: env, byAttribute: false, keeping: false)
     }
 
     /// Selects items with an attribute that passes a test.
@@ -530,37 +519,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else {
-            return .array([])
-        }
-
-        // Jinja2 doesn't read the arguments when there is nothing to test.
-        if items.isEmpty { return .array([]) }
-
-        let arguments = try resolveCallArguments(
-            // The rest of the arguments are the test's.
-            args: Array(args.dropFirst().prefix(2)),
-            kwargs: kwargs,
-            parameters: ["attribute", "testname"],
-            defaults: ["testname": .null]
-        )
-
-        let getter = try attributeGetter(arguments["attribute"]!)
-        let testArgs = Array(args.dropFirst(2))
-        return try .array(
-            items.filter {
-                let attrValue = try getter($0)
-                guard case let .string(testName) = arguments["testname"] else {
-                    return attrValue.isTruthy
-                }
-
-                return try Interpreter.evaluateTest(
-                    testName,
-                    [attrValue] + testArgs.dropFirst(1),
-                    env: env
-                )
-            }
-        )
+        try filterItems(args, kwargs: kwargs, env: env, byAttribute: true, keeping: true)
     }
 
     /// Rejects items with an attribute that passes a test.
@@ -571,37 +530,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else {
-            return .array([])
-        }
-
-        // Jinja2 doesn't read the arguments when there is nothing to test.
-        if items.isEmpty { return .array([]) }
-
-        let arguments = try resolveCallArguments(
-            // The rest of the arguments are the test's.
-            args: Array(args.dropFirst().prefix(2)),
-            kwargs: kwargs,
-            parameters: ["attribute", "testname"],
-            defaults: ["testname": .null]
-        )
-
-        let getter = try attributeGetter(arguments["attribute"]!)
-        let testArgs = Array(args.dropFirst(2))
-        return try .array(
-            items.filter {
-                let attrValue = try getter($0)
-                guard case let .string(testName) = arguments["testname"] else {
-                    return !attrValue.isTruthy
-                }
-
-                return try !Interpreter.evaluateTest(
-                    testName,
-                    [attrValue] + testArgs.dropFirst(1),
-                    env: env
-                )
-            }
-        )
+        try filterItems(args, kwargs: kwargs, env: env, byAttribute: true, keeping: false)
     }
 
     // MARK: - Object Filters

@@ -1128,7 +1128,7 @@ struct InterpreterTests {
         "Templates can't pass arguments that a filter, test, or method doesn't have",
         arguments: [
             "{{ 'a'|upper(1) }}", "{{ 'a'|replace('a', 'b', 1, 2) }}", "{{ 'a'.upper(1) }}",
-            "{{ 1 is odd(1) }}", "{{ [1]|select('odd', 1) }}", "{{ [1]|tojson(false, 1, none, true, 5) }}",
+            "{{ 1 is odd(1) }}", "{{ [1]|select('odd', 1)|list }}", "{{ [1]|tojson(false, 1, none, true, 5) }}",
         ]
     )
     func extraArguments(_ template: String) {

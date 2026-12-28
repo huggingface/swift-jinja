@@ -186,10 +186,11 @@ public enum Tests {
         let arguments = try resolveCallArguments(
             args: args,
             kwargs: kwargs,
-            parameters: ["value", "divisor"]
+            parameters: ["value", "num"],
+            aliases: ["divisor": "num"]
         )
 
-        guard let value = arguments["value"], let divisor = arguments["divisor"] else {
+        guard let value = arguments["value"], let divisor = arguments["num"] else {
             return false
         }
         switch (value.booleanAsInt, divisor.booleanAsInt) {
@@ -542,10 +543,10 @@ public enum Tests {
         let arguments = try resolveCallArguments(
             args: args,
             kwargs: kwargs,
-            parameters: ["a", "b"]
+            parameters: ["value", "other"]
         )
 
-        guard let a = arguments["a"], let b = arguments["b"] else { return false }
+        guard let a = arguments["value"], let b = arguments["other"] else { return false }
         // Jinja2 makes a new object for each name or attribute that is undefined.
         if a.isUndefined, b.isUndefined { return false }
         // As in Python, `1 is sameas true` and `1 is sameas 1.0` are false.
@@ -561,10 +562,10 @@ public enum Tests {
         let arguments = try resolveCallArguments(
             args: args,
             kwargs: kwargs,
-            parameters: ["value", "container"]
+            parameters: ["value", "seq"]
         )
 
-        guard let input = arguments["value"], let container = arguments["container"] else {
+        guard let input = arguments["value"], let container = arguments["seq"] else {
             return false
         }
 
