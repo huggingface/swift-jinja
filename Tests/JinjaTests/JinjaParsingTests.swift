@@ -58,4 +58,22 @@ struct JinjaParsingTests {
     func blocksAndExpressions(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let keywordOrderCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ dict(b=1, a=2, c=3) }}{{ dict(z=1, a=2)|tojson }}",
+            isTransformers: true,
+            output: #"{'b': 1, 'a': 2, 'c': 3}{"z": 1, "a": 2}"#
+        ),
+        Jinja2Case(template: "{{ namespace(b=1, a='x') }}", output: "<Namespace {'b': 1, 'a': 'x'}>"),
+        Jinja2Case(
+            template: "{% set ns = namespace(z=1, b=2) %}{% set ns.a = 3 %}{{ ns }}",
+            output: "<Namespace {'z': 1, 'b': 2, 'a': 3}>"
+        ),
+    ]
+
+    @Test("dict and namespace keep the order of their arguments", arguments: keywordOrderCases)
+    func keywordOrder(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

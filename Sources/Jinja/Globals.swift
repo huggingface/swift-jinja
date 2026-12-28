@@ -216,10 +216,22 @@ public enum Globals: Sendable {
         _ env: Environment
     ) throws -> Value {
         var orderedDict = OrderedDictionary<ObjectKey, Value>()
-        for (key, value) in kwargs.sorted(by: { $0.key < $1.key }) {
+        for (key, value) in inCallOrder(kwargs, env) {
             orderedDict[.string(key)] = value
         }
         return .object(orderedDict)
+    }
+
+    /// Keyword arguments in the order of the call, as in Python,
+    /// or sorted by name if the function wasn't called from a template.
+    private static func inCallOrder(
+        _ kwargs: [String: Value],
+        _ env: Environment
+    ) -> [(key: String, value: Value)] {
+        guard env.keywordNames.count == kwargs.count, env.keywordNames.allSatisfy({ kwargs[$0] != nil }) else {
+            return kwargs.sorted { $0.key < $1.key }
+        }
+        return env.keywordNames.map { (key: $0, value: kwargs[$0]!) }
     }
 
     /// An object that cycles through values.
@@ -358,7 +370,7 @@ public enum Globals: Sendable {
         _ env: Environment
     ) throws -> Value {
         var namespaceDict = OrderedDictionary<ObjectKey, Value>()
-        for (key, value) in kwargs.sorted(by: { $0.key < $1.key }) {
+        for (key, value) in inCallOrder(kwargs, env) {
             namespaceDict[.string(key)] = value
         }
         return Namespace(attributes: namespaceDict).value

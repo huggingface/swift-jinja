@@ -35,6 +35,12 @@ public final class Environment: @unchecked Sendable {
     /// so that rendering doesn't change the environment that the caller passed.
     var isRenderScope = false
 
+    /// The names of the keyword arguments of the function call in progress from this environment,
+    /// in the order of the call.
+    ///
+    /// A function receives its keyword arguments in a dictionary without an order.
+    var keywordNames: [String] = []
+
     /// Settings that adjust the behavior of built-in filters.
     public struct Policies: Sendable {
         /// The serializer corresponding to Jinja2's `json.dumps_function` policy.
@@ -418,7 +424,13 @@ enum Interpreter {
 
             switch callableValue {
             case .function(let function):
-                return try function(argValues, kwargs, env)
+                return try callFunction(
+                    function,
+                    arguments: argValues,
+                    keywordArguments: kwargs,
+                    keywordNames: kwargsExpr.keys,
+                    env: env
+                )
             case .macro(let macro):
                 return try callMacro(
                     macro: macro,
@@ -639,7 +651,13 @@ enum Interpreter {
 
             switch callableValue {
             case .function(let function):
-                let result = try function(finalArgs, finalKwargs, callTimeEnv)
+                let result = try callFunction(
+                    function,
+                    arguments: finalArgs,
+                    keywordArguments: finalKwargs,
+                    keywordNames: kwargs.keys,
+                    env: callTimeEnv
+                )
                 buffer.append(result.description)
             case .macro(let macro):
                 let result = try callMacro(
@@ -726,6 +744,20 @@ enum Interpreter {
             values[name] = try evaluateExpression(expression, env: env)
         }
         return values
+    }
+
+    /// Calls a function, and records the order of the keyword arguments for it.
+    private static func callFunction(
+        _ function: @Sendable ([Value], [String: Value], Environment) throws -> Value,
+        arguments: [Value],
+        keywordArguments: [String: Value],
+        keywordNames: some Collection<String>,
+        env: Environment
+    ) throws -> Value {
+        let outerNames = env.keywordNames
+        env.keywordNames = Array(keywordNames)
+        defer { env.keywordNames = outerNames }
+        return try function(arguments, keywordArguments, env)
     }
 
     static func assign(target: Expression, value: Value, env: Environment) throws {
