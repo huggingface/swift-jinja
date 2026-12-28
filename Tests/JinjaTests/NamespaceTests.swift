@@ -104,16 +104,16 @@ struct NamespaceTests {
         #expect(try Template(test.0).render([:]) == test.1)
     }
 
-    @Test("Namespace URL quoting preserves existing string and dict behavior")
+    @Test("URL quoting of a string and a dictionary")
     func urlencodeOtherValues() throws {
         let environment = Environment()
         #expect(
             try Filters.urlencode([.string("<Namespace {'a': 1}>")], env: environment)
-                == .string("%3CNamespace%20%7B'a':%201%7D%3E")
+                == .string("%3CNamespace%20%7B%27a%27%3A%201%7D%3E")
         )
         #expect(
             try Filters.urlencode([.object(["a": .string("x/y & z")])], env: environment)
-                == .string("a=x/y%20%26%20z")
+                == .string("a=x%2Fy+%26+z")
         )
     }
 

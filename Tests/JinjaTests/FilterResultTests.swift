@@ -66,4 +66,24 @@ struct FilterResultTests {
     func prettyPrinting(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let urlEncodingCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ \"a b/c?d=e&f+'\u{E9}~\"|urlencode }}{{ 0|urlencode }}{{ none|urlencode }}",
+            output: "a%20b/c%3Fd%3De%26f%2B%27%C3%A9~0None"
+        ),
+        Jinja2Case(
+            template: "{{ {'a b': 'c/d &', 'e': none}|urlencode }}|{{ [['a', 1], ['b', 'c d']]|urlencode }}",
+            output: "a+b=c%2Fd+%26&e=None|a=1&b=c+d"
+        ),
+        Jinja2Case(
+            template: #"{{ {'a': [''], 'b"': '<&"\'>', 'c': none}|xmlattr }}"#,
+            output: #" a="[&#39;&#39;]" b&#34;="&lt;&amp;&#34;&#39;&gt;""#
+        ),
+    ]
+
+    @Test("urlencode and xmlattr", arguments: urlEncodingCases)
+    func urlEncoding(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

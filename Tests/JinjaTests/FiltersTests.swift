@@ -1084,7 +1084,7 @@ struct FiltersTests {
 
         let dict = Value.object(["a": .string("b c")])
         let dictResult = try Filters.urlencode([dict], kwargs: [:], env: env)
-        #expect(dictResult == .string("a=b%20c"))
+        #expect(dictResult == .string("a=b+c"))
     }
 
     @Test("sum filter with attribute")
@@ -3010,7 +3010,7 @@ struct FiltersTests {
     @Test("urlencode filter with non-string/object")
     func urlencodeFilterNonStringObject() throws {
         let result = try Filters.urlencode([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        #expect(result == .string("42"))
     }
 
     @Test("batch filter with non-array")

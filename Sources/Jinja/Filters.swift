@@ -1542,21 +1542,26 @@ public enum Filters {
             defaults: [:]
         )
 
-        if case let .string(s) = value {
-            return .string(s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-        }
-        if value.namespace != nil {
-            let safe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
-            return .string(value.description.addingPercentEncoding(withAllowedCharacters: safe) ?? "")
-        }
-        if case .object(let dict) = value {
-            var components = URLComponents()
-            components.queryItems = dict.map { key, value in
-                URLQueryItem(name: key.stringValue, value: value.description)
+        // Like Jinja2, quote each key and value of a mapping or a list of pairs as a query string,
+        // and quote the string of anything else.
+        let pairs: [(Value, Value)]
+        switch value {
+        case let .object(dict) where value.namespace == nil:
+            pairs = dict.map { (Value($0.key), $0.value) }
+        case let .array(items):
+            pairs = try items.map { item in
+                guard let pair = try iterableItems(item), pair.count == 2 else {
+                    throw JinjaError.runtime("urlencode filter requires pairs of a key and a value")
+                }
+                return (pair[0], pair[1])
             }
-            return .string(components.percentEncodedQuery ?? "")
+        default:
+            return .string(urlQuote(value.description))
         }
-        return .string("")
+        return .string(
+            pairs.map { "\(urlQuote($0.description, forQuery: true))=\(urlQuote($1.description, forQuery: true))" }
+                .joined(separator: "&")
+        )
     }
 
     /// Batches items into groups.
@@ -2110,6 +2115,28 @@ private func namespaceSortComponent(_ entry: Value, at position: Int) throws -> 
 /// (`Value.description`).
 /// String filters call this instead of requiring a `.string` case,
 /// so expressions like `value['type'] | upper` succeed when the value is missing.
+/// Quotes a string as Jinja2's `url_quote` does.
+///
+/// - Parameter isForQuery: Whether to quote `/` and to write a space as `+`.
+private func urlQuote(_ string: String, forQuery isForQuery: Bool = false) -> String {
+    var result = ""
+    for byte in string.utf8 {
+        switch byte {
+        case UInt8(ascii: "a") ... UInt8(ascii: "z"), UInt8(ascii: "A") ... UInt8(ascii: "Z"),
+            UInt8(ascii: "0") ... UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "."),
+            UInt8(ascii: "_"), UInt8(ascii: "~"):
+            result.unicodeScalars.append(Unicode.Scalar(byte))
+        case UInt8(ascii: "/") where !isForQuery:
+            result += "/"
+        case UInt8(ascii: " ") where isForQuery:
+            result += "+"
+        default:
+            result += String(format: "%%%02X", byte)
+        }
+    }
+    return result
+}
+
 ///
 /// - Parameter value: The value to convert, or `nil` to treat as undefined.
 /// - Returns: A string suitable for string filters that accept non-string input.
