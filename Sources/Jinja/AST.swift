@@ -39,8 +39,14 @@ indirect enum Expression: Hashable, Codable, Sendable {
     /// Tuple literal with ordered elements.
     case tuple([Expression])
 
-    /// Object literal with key-value pairs.
-    case object(OrderedDictionary<ObjectKey, Expression>)
+    /// A key and its value in an object literal.
+    struct Pair: Hashable, Codable, Sendable {
+        let key: Expression
+        let value: Expression
+    }
+    /// Object literal with key-value pairs, in the order of the template.
+    /// Two pairs can have the same key, and the later one sets its value.
+    case object([Pair])
 
     /// Variable or function identifier reference.
     case identifier(String)
@@ -147,7 +153,7 @@ indirect enum Expression: Hashable, Codable, Sendable {
     case ternary(Expression, test: Expression, alternate: Expression?)
 
     /// Function call with arguments and keyword arguments.
-    case call(Expression, [Expression], [String: Expression])
+    case call(Expression, [Expression], OrderedDictionary<String, Expression>)
 
     /// Member access (object.property or object[key]).
     case member(Expression, Expression, computed: Bool)
@@ -156,10 +162,17 @@ indirect enum Expression: Hashable, Codable, Sendable {
     case slice(Expression, start: Expression?, stop: Expression?, step: Expression?)
 
     /// Filter application to transform a value (`foo | filter(2)`)
-    case filter(Expression, String, [Expression], [String: Expression])
+    case filter(Expression, String, [Expression], OrderedDictionary<String, Expression>)
 
     /// `is` test (`foo is divisibleby(2)`)
     case test(Expression, String, [Expression], negated: Bool)
+}
+
+/// A filter with its arguments, as in the head of a `filter` or `set` block.
+struct FilterCall: Hashable, Codable, Sendable {
+    let name: String
+    let arguments: [Expression]
+    let keywordArguments: OrderedDictionary<String, Expression>
 }
 
 /// A control flow statement that affects template execution.
@@ -168,10 +181,15 @@ enum Statement: Hashable, Codable, Sendable {
     case program([Node])
 
     /// Variable assignment statement.
-    case set(target: Expression, value: Expression?, body: [Node])
+    case set(target: Expression, value: Expression?, filters: [FilterCall] = [], body: [Node])
 
-    /// Conditional statement with test, body, and optional alternate.
-    case `if`(Expression, [Node], [Node])
+    /// A test and the nodes to execute if it's true.
+    struct Branch: Hashable, Codable, Sendable {
+        let test: Expression
+        let body: [Node]
+    }
+    /// Conditional statement with a branch for `if` and for each `elif`, and the body of `else`.
+    case `if`([Branch], else: [Node])
 
     /// Loop variable specification for for-loops.
     enum LoopVar: Hashable, Codable, Sendable {
@@ -196,7 +214,7 @@ enum Statement: Hashable, Codable, Sendable {
     case call(callable: Expression, callerArgs: [Expression]?, body: [Node])
 
     /// Applies a filter to a block of content.
-    case filter(filterExpr: Expression, body: [Node])
+    case filter([FilterCall], body: [Node])
 
     /// Marks a generation block for training/inference purposes (HuggingFace extension).
     ///
@@ -205,4 +223,8 @@ enum Statement: Hashable, Codable, Sendable {
     /// to create masks for assistant-generated tokens when `return_assistant_tokens_mask=True`.
     /// During template rendering, the content is output normally.
     case generation([Node])
+
+    /// Makes names undefined in the current scope until it sets them.
+    /// ``ScopeAnalyzer`` adds this statement; no tag creates it.
+    case reserve([String])
 }
