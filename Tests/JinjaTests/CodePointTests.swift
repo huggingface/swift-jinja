@@ -200,4 +200,12 @@ struct CodePointTests {
     func separators(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    /// A string that is copied for each code point takes minutes here.
+    @Test("replacing an empty string takes linear time", .timeLimit(.minutes(1)))
+    func emptyReplacement() throws {
+        let count = 1_000_000
+        let text = Value.string(String(repeating: "a", count: count))
+        #expect(try Template("{{ s.replace('', '-') }}").render(["s": text]).utf8.count == 2 * count + 1)
+    }
 }

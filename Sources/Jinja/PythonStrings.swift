@@ -79,12 +79,12 @@ extension String {
         var remaining = limit ?? .max
         for scalar in unicodeScalars {
             if remaining > 0 {
-                result.append(contentsOf: new.unicodeScalars)
+                result.append(text: new)
                 remaining -= 1
             }
             result.append(scalar)
         }
-        if remaining > 0 { result.append(contentsOf: new.unicodeScalars) }
+        if remaining > 0 { result.append(text: new) }
         return String(result)
     }
 
