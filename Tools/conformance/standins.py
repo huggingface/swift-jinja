@@ -19,6 +19,7 @@ Each stand-in has a name, so that a case can be rendered with only some of them:
   identity   sameas compares values of the same type, because they have no identity
   nan        every NaN is the same value, so sameas and `in` find it
   complex    a power that is a complex number is NaN
+  bigint     an integer outside the range of Int is an error, or a float if it comes from the context
   group      a dictionary with exactly the keys `grouper` and `list` unpacks as a groupby group
 
 An object in swift-jinja has fewer types of keys than a dictionary in Python.
@@ -29,12 +30,14 @@ These stand-ins change the keys of a dictionary literal:
   key-fraction   an entry is left out if its key is a float that isn't an integer in the range of Int
   key-function   an entry is left out if its key is a macro, a function, or a namespace
   key-number     a Boolean key, or a float key such as 1.0, is an integer
+  key-tuple      a key that is a tuple or a range is an error
+  key-object     a key that is `loop` is an error
 
 Any stand-in also keeps Jinja2 from evaluating constants when it compiles a template.
 The name "folding" does only that.
 The compiler writes `'inf'|float` as the name `inf`, which isn't defined when the template renders.
 
-Seven more stand-ins describe where swift-jinja accepts a template that Jinja2 rejects:
+More stand-ins describe where swift-jinja accepts a template that Jinja2 rejects:
 
   undefined  an attribute or item of an undefined value is undefined, not an error,
              and the int and float filters give their default for an undefined value
@@ -44,15 +47,18 @@ Seven more stand-ins describe where swift-jinja accepts a template that Jinja2 r
   test       a test is false for a value that it can't take, such as `'a' is odd`
   items      the items filter gives nothing for a value that isn't a mapping
   unique     the unique filter takes lists and dictionaries
-  round      the round filter ignores a precision that isn't an integer, such as `1.5|round('ceil')`,
-             and doesn't round for a method that it doesn't know
+  round      the round filter ignores a precision that isn't an integer, such as `1.5|round('ceil')`
+  loopctl-outside  `break` or `continue` outside a loop is an error only when it runs
+  condexpr-in-tag  `{% if a if b %}` is valid without parentheses
 """
 
 import collections.abc
 import contextlib
+import json
+import re
 
 import jinja2
-from jinja2 import nodes, runtime
+from jinja2 import nodes, parser, runtime
 from jinja2.compiler import CodeGenerator
 from jinja2.filters import _GroupTuple, do_round, ignore_case, make_attrgetter
 from markupsafe import Markup
@@ -95,6 +101,24 @@ class Group(dict):
 NAN = float("nan")
 
 
+def is_int(value):
+    """Whether an integer is in the range of swift-jinja's Int."""
+    return -2**63 <= value < 2**63
+
+
+def checked(value):
+    if type(value) is int and not is_int(value):
+        raise OverflowError("an integer is outside the range of Int")
+    return value
+
+
+def context(values, names):
+    """A case's context, whose integers outside the range of Int are floats in swift-jinja."""
+    if "bigint" not in names:
+        return values
+    return json.loads(json.dumps(values), parse_int=lambda text: int(text) if is_int(int(text)) else float(text))
+
+
 def is_group(value):
     return type(value) is dict and list(value) == ["grouper", "list"]
 
@@ -106,6 +130,10 @@ def power(left, right):
 
 def object_key(key, names):
     """The keys, one or none, that swift-jinja stores for a key of a dictionary literal."""
+    if isinstance(key, (tuple, range, Tuple)) and "key-tuple" in names:
+        raise TypeError("a tuple can't be a key")
+    if isinstance(key, runtime.LoopContext) and "key-object" in names:
+        raise TypeError("an object can't be a key")
     if isinstance(key, runtime.Undefined):
         return [] if "key-undefined" in names else [key]
     if key is None:
@@ -149,6 +177,8 @@ class Converter:
         names = self.names
         if type(value) is float and value != value:
             return NAN if "nan" in names else value
+        if type(value) is int and "bigint" in names:
+            return checked(value)
         if value is None or type(value) in (str, int, float, bool):
             return value
         if "group" in names and is_group(value):
@@ -209,18 +239,22 @@ def unique(environment, value, case_sensitive=False, attribute=None):
 
 
 def round_filter(value, precision=0, method="common"):
-    if not isinstance(method, str):
-        method = "common"
-    elif method not in ("common", "ceil", "floor"):
-        return float(value) if isinstance(value, (int, float)) else value
     if not isinstance(precision, int) and not (precision is None and method == "common"):
         precision = 0
     return do_round(value, precision, method)
 
 
-def sameas(value, other):
-    return value is other or (
-        type(value) is type(other) and not isinstance(value, runtime.Undefined) and value == other)
+def sameas(value, other, top=True):
+    """The sameas test for values without an identity, which compares their types and contents."""
+    if top and value is other:
+        return True
+    if isinstance(value, list) and isinstance(other, list):
+        return len(value) == len(other) and all(sameas(a, b, False) for a, b in zip(value, other))
+    if isinstance(value, dict) and isinstance(other, dict):
+        return sameas(list(value.items()), list(other.items()), False)
+    if isinstance(value, tuple) and isinstance(other, tuple):
+        return sameas(list(value), list(other), False)
+    return type(value) is type(other) and not (top and isinstance(value, runtime.Undefined)) and value == other
 
 
 def lenient(test):
@@ -228,14 +262,71 @@ def lenient(test):
     def result(*args, **kwargs):
         try:
             return test(*args, **kwargs)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as error:
+            # A wrong number or name of arguments isn't a wrong value.
+            if re.search(r"\(\) (got|missing|takes) ", str(error)):
+                raise
             return False
 
     result.__dict__.update(getattr(test, "__dict__", {}))
     return result
 
 
+class Parser(parser.Parser):
+    def parse_tuple(self, simplified=False, with_condexpr=True, extra_end_rules=None, *args, **kwargs):
+        # Only `if` and `elif` turn off the inline if without an end rule.
+        with_condexpr = with_condexpr or not extra_end_rules and "condexpr-in-tag" in self.environment.standins
+        return super().parse_tuple(simplified, with_condexpr, extra_end_rules, *args, **kwargs)
+
+
+def checking(name):
+    """A visitor of an operator whose result can be outside the range of Int."""
+    def visit(self, node, frame):
+        self.write("environment.standin_checked(")
+        getattr(super(Generator, self), name)(node, frame)
+        self.write(")")
+
+    return visit
+
+
 class Generator(CodeGenerator):
+    # Whether the current statement is in a loop of the same Python function.
+    in_loop = False
+
+    @contextlib.contextmanager
+    def looping(self, in_loop):
+        outer, self.in_loop = self.in_loop, in_loop
+        yield
+        self.in_loop = outer
+
+    def blockvisit(self, body, frame):
+        with self.looping(self.in_loop or frame.loop_frame):
+            super().blockvisit(body, frame)
+
+    def macro_body(self, node, frame):
+        with self.looping(False):
+            return super().macro_body(node, frame)
+
+    def visit_Break(self, node, frame):
+        if self.in_loop or "loopctl-outside" not in self.environment.standins:
+            super().visit_Break(node, frame)
+        else:
+            self.writeline("raise RuntimeError('break outside a loop')", node)
+
+    def visit_Continue(self, node, frame):
+        if self.in_loop or "loopctl-outside" not in self.environment.standins:
+            super().visit_Continue(node, frame)
+        else:
+            self.writeline("raise RuntimeError('continue outside a loop')", node)
+
+    def visit_Const(self, node, frame):
+        if "bigint" in self.environment.standins:
+            checked(node.value)
+        super().visit_Const(node, frame)
+
+    visit_Sub, visit_Mul, visit_FloorDiv, visit_Neg = map(
+        checking, ("visit_Sub", "visit_Mul", "visit_FloorDiv", "visit_Neg"))
+
     def visit_Tuple(self, node, frame):
         if node.ctx == "load" and "tuple" in self.environment.standins:
             self.write("environment.standin_tuple(")
@@ -256,7 +347,7 @@ class Generator(CodeGenerator):
 
     def visit_Pow(self, node, frame):
         if "complex" not in self.environment.standins:
-            return super().visit_Pow(node, frame)
+            return checking("visit_Pow")(self, node, frame)
         self.write("environment.standin_pow(")
         self.visit(node.left, frame)
         self.write(", ")
@@ -285,7 +376,7 @@ class Generator(CodeGenerator):
 
     def visit_Add(self, node, frame):
         if "str-add" not in self.environment.standins:
-            return super().visit_Add(node, frame)
+            return checking("visit_Add")(self, node, frame)
         self.write("environment.standin_add(")
         self.visit(node.left, frame)
         self.write(", ")
@@ -317,13 +408,16 @@ def install(env, names):
     names = frozenset(names)
     convert = Converter(names)
 
+    check = checked if "bigint" in names else lambda value: value
+
     class Environment(type(env)):
         code_generator_class = Generator
         standins = names
-        standin_add = staticmethod(add)
+        standin_checked = staticmethod(check)
+        standin_add = staticmethod(lambda left, right: check(add(left, right)))
         standin_in = staticmethod(contains)
         standin_tuple = Tuple
-        standin_pow = staticmethod(power)
+        standin_pow = staticmethod(lambda left, right: check(power(left, right)))
 
         @staticmethod
         def standin_dict(pairs):
@@ -332,6 +426,9 @@ def install(env, names):
                 hash(key)  # Raise the error for a list, also if its entry is left out.
                 value.update({key: item for key in object_key(key, names)})
             return convert(value) if "group" in names else value
+
+        def _parse(self, source, name, filename):
+            return Parser(self, source, name, filename).parse()
 
         def getattr(self, obj, attribute):
             return convert(super().getattr(obj, attribute))
@@ -369,7 +466,18 @@ def install(env, names):
     if "unique" in names:
         new.filters["unique"] = converted(unique)
     if "round" in names:
-        new.filters["round"] = round_filter
+        new.filters["round"] = converted(round_filter)
+    if "bigint" in names:
+        size = new.filters["filesizeformat"]
+
+        def filesizeformat(*args, **kwargs):
+            # The filter converts a negative size, or a small one, to an integer.
+            result = size(*args, **kwargs)
+            if result.endswith(" Bytes"):
+                checked(int(result.removesuffix(" Bytes")))
+            return result
+
+        new.filters["filesizeformat"] = filesizeformat
     new.globals.update(env.globals)
     new.tests = dict(env.tests)
     if "identity" in names:

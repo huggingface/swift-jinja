@@ -177,14 +177,20 @@ renders each one with Jinja2 and swift-jinja,
 labels each one that differs with [`known.py`](known.py),
 and minimizes some cases of each label.
 
-A label is a cause that the job has checked.
+A label is a cause that the job has checked, as far as Jinja2 can show it.
 swift-jinja has no types for a tuple, a range, a dictionary view, a generator, or Markup,
 and its dictionary keys are only strings and integers,
 so a case that differs is rendered again in Jinja2
 with stand-ins for these types ([`standins.py`](standins.py)).
 If Jinja2 then gives swift-jinja's result, the missing types are the cause,
 and the label names the ones that the case needs, such as `tuple+range`.
-Other stand-ins and error patterns describe templates that only swift-jinja accepts.
+If both engines fail, `known.py` must list their two errors as one cause.
+Other stand-ins describe templates that only swift-jinja accepts.
+
+Some labels prove less, such as `undefined-use` and `filter-value`:
+Jinja2 stops with an error that `known.py` lists, and swift-jinja goes on.
+The output before the error must agree, but nothing checks the output after it.
+Output that a macro or a `{% set %}` block collects before the error isn't checked either.
 
 The job fails if swift-jinja crashes or hangs on a case,
 or if a differing case has no label.
@@ -223,7 +229,9 @@ and the seed in a reproducer are enough to investigate a failure.
 `fuzz.py one` also prints the label.
 
 Fix a new difference if you can.
-To accept one, add a stand-in to `standins.py`,
-or an error pattern to `known.py` if only swift-jinja renders the template,
-and add an example to `test_known.py`.
+To accept one, add a stand-in to `standins.py`.
+If a stand-in isn't practical and only swift-jinja renders the template,
+add an error pattern to `known.py`.
+Then add an example to `test_known.py`,
+and a wrong result for a similar template that must stay without a label.
 Don't label a case by its template alone, because that hides other differences.

@@ -34,10 +34,11 @@ JINJA2_SERVER = HERE / "jinja2_server.py"
 # With any stand-in, Jinja2 doesn't evaluate constants when it compiles a template;
 # STANDIN_FOLDING changes nothing else.
 STANDIN_TYPES = ("tuple", "range", "view", "generator", "markup", "callable", "loop", "identity",
-                 "nan", "complex", "group",
-                 "key-undefined", "key-none", "key-fraction", "key-function", "key-number")
+                 "nan", "complex", "group", "bigint",
+                 "key-undefined", "key-none", "key-fraction", "key-function", "key-number", "key-tuple", "key-object")
 STANDIN_FOLDING = "folding"
-STANDIN_LENIENCIES = ("undefined", "str-add", "in", "test", "items", "unique", "round")
+STANDIN_LENIENCIES = ("undefined", "str-add", "in", "test", "items", "unique", "round",
+                      "loopctl-outside", "condexpr-in-tag")
 
 
 def corpus_dir(arg=None):

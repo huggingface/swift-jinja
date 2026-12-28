@@ -110,37 +110,54 @@ class Oracle:
         return jr, sr, cls
 
     def explain(self, case, jr, sr, cls):
-        """Record in jr["standins"] the fewest stand-ins that make Jinja2 agree with swift-jinja.
+        """Record in jr["standins"] the stand-ins that make Jinja2 agree with swift-jinja.
 
-        See standins.py.  If the result still differs with every stand-in,
-        jr["relaxed_error"] is the error that Jinja2 then raises, if any.
+        See standins.py.  Two errors agree only if known.py says that they have the same cause.
+        If no stand-ins make them agree, but Jinja2 then stops with an error where swift-jinja goes on,
+        jr["relaxed_error"] is that error.  The output before it must be how swift-jinja's output starts.
         """
         if cls not in ("a", "b", "c"):
             return jr
 
-        def agrees(names):
-            result = self.j.render({**case, "standins": names})
-            return classify(result, sr) in ("match", "d")
+        renders = {}
 
-        if agrees([oracle.STANDIN_FOLDING]):
+        def render(names):
+            if names not in renders:
+                renders[names] = self.j.render({**case, "standins": names})
+            return renders[names]
+
+        def agrees(names):
+            result = render(names)
+            both = classify(result, sr)
+            return both == "match" or both == "d" and known.same_cause(result["error"], sr["error"])
+
+        if agrees((oracle.STANDIN_FOLDING,)):
             return {**jr, "standins": [oracle.STANDIN_FOLDING]}
         # The compiler writes the constant infinity as the name `inf`, and NaN as `nan`.
         folding = re.fullmatch(r"NameError: name '(inf|nan)' is not defined", jr.get("error") or "")
-        for names in (oracle.STANDIN_TYPES, oracle.STANDIN_TYPES + oracle.STANDIN_LENIENCIES):
+        every = oracle.STANDIN_TYPES + oracle.STANDIN_LENIENCIES
+        # A stand-in can also change a part of the template that both engines render alike,
+        # so try each group without one stand-in, and each stand-in alone.
+        groups = [oracle.STANDIN_TYPES, every]
+        groups += [tuple(n for n in group if n != name) for group in groups for name in group]
+        for names in groups + [(name,) for name in every]:
             if not agrees(names):
                 continue
-            needed = list(names)
             for name in names:
-                rest = [n for n in needed if n != name]
+                rest = tuple(n for n in names if n != name)
                 if rest and agrees(rest):
-                    needed = rest
-            return {**jr, "standins": ([oracle.STANDIN_FOLDING] if folding else []) + needed}
-        relaxed = self.j.render({**case, "standins": names})
-        return jr if relaxed.get("ok") else {**jr, "relaxed_error": relaxed["error"]}
+                    names = rest
+            return {**jr, "standins": ([oracle.STANDIN_FOLDING] if folding else []) + list(names)}
+        relaxed = render(every)
+        if relaxed.get("ok") or not sr.get("ok") or not sr["output"].startswith(relaxed.get("partial", "")):
+            return jr
+        return {**jr, "relaxed_error": relaxed["error"]}
 
     def labeled(self, case):
         """Run a case, and also return its known.py label, or None if its cause isn't known."""
-        jr, sr, cls = self.run(case)
+        return self.with_label(case, *self.run(case))
+
+    def with_label(self, case, jr, sr, cls):
         jr = self.explain(case, jr, sr, cls)
         return jr, sr, cls, known.label(case, jr, sr, cls)
 

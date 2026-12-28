@@ -5,14 +5,14 @@ label() returns the cause of a difference that swift-jinja accepts, or None.
 
 A label is a claim that can be checked, not a guess from the template:
 
-- A missing type is the cause if Jinja2 gives swift-jinja's result
-  when that type is replaced.  fuzz.py renders the case again with the stand-ins
-  in standins.py, and records the ones that it needs in the Jinja2 result.
-- A template that only swift-jinja accepts (class "c") is known by the error
-  that Jinja2 raises with every stand-in.  If Jinja2 then gives another result instead,
-  the difference isn't known.
+- A stand-in is the cause if Jinja2 gives swift-jinja's result with it: the same output,
+  or an error with the same cause (SAME_ERRORS).  fuzz.py renders the case again
+  with the stand-ins in standins.py, and records the ones that it needs in the Jinja2 result.
+- If Jinja2 still raises an error where swift-jinja goes on, the error is the cause (LENIENCIES).
+  Jinja2's output before the error must be how swift-jinja's output starts.
+  Nothing checks the rest of swift-jinja's output, because Jinja2 has none to compare.
 
-To accept a new difference, add a stand-in, or a rule for one error.
+To accept a new difference, add a stand-in.  Add a rule for an error only if a stand-in isn't practical.
 Don't add a rule that looks only at the template: it would hide other differences.
 
 shape() abstracts a minimized template (literals, generated names) so that
@@ -49,12 +49,15 @@ STANDINS = {
     "identity": "sameas compares values of the same type",
     "nan": "every NaN is the same value for sameas and `in`",
     "complex": "a power that is a complex number is NaN",
+    "bigint": "an integer is outside the range of Int",
     "group": "a dictionary with exactly the keys `grouper` and `list` unpacks as a groupby group",
     "key-undefined": "a dictionary leaves out an entry with an undefined key",
     "key-none": "a dictionary leaves out an entry with the key none",
     "key-fraction": "a dictionary leaves out an entry whose key is a float that isn't an integer",
     "key-function": "a dictionary leaves out an entry whose key is a macro, a function, or a namespace",
     "key-number": "a Boolean key, or a float key such as 1.0, is an integer",
+    "key-tuple": "a dictionary key can't be a tuple or a range, which are arrays",
+    "key-object": "a dictionary key can't be an object such as `loop`",
     "folding": "Jinja2 evaluates a constant when it compiles the template: "
                "it fails for infinity and NaN, and an invalid slice is undefined",
     "undefined": "an attribute or item of an undefined value is undefined, not an error",
@@ -63,7 +66,9 @@ STANDINS = {
     "test": "a test such as `odd` or `gt` is false for a value that it can't take",
     "items": "the items filter gives nothing for a value that isn't a mapping",
     "unique": "the unique filter takes lists and dictionaries",
-    "round": "the round filter ignores a method that it doesn't know, and a precision that isn't an integer",
+    "round": "the round filter ignores a precision that isn't an integer",
+    "loopctl-outside": "`break` and `continue` outside a loop",
+    "condexpr-in-tag": "`{% if a if b %}`, an inline if without parentheses in a statement",
 }
 assert set(STANDINS) == {*oracle.STANDIN_TYPES, oracle.STANDIN_FOLDING, *oracle.STANDIN_LENIENCIES}
 
@@ -84,22 +89,28 @@ LENIENCIES = [
     ("ns-attr", "`set x.attr` on a value that isn't a namespace",
      r"TemplateRuntimeError: cannot assign attribute on non-namespace object"),
     ("loopctl-outside", "`break` and `continue` outside a loop",
-     r"SyntaxError: '(break|continue)' (outside|not properly in) loop"),
-    ("condexpr-in-tag", "`{% if a if b %}`, an inline if without parentheses in a statement",
-     r"TemplateSyntaxError: expected token 'end of statement block', got 'if'"),
+     r"RuntimeError: (break|continue) outside a loop"),
+]
+
+# Errors of both engines that have the same cause: (pattern of Jinja2's error, pattern of swift-jinja's error).
+# Jinja2 raises its error with a stand-in.  Any other pair of errors is a difference.
+SAME_ERRORS = [
+    (r"OverflowError: an integer is outside the range of Int",
+     r'JinjaError: runtime\("(Cannot convert \S+ to an integer|Integer overflow in )'
+     r"|JinjaError: parser\(\"Integer literal .* is too large"),
+    (r"TypeError: a tuple can't be a key", r'JinjaError: runtime\("Object key can\\*\'t be an array'),
+    (r"TypeError: an object can't be a key", r'JinjaError: runtime\("Object key can\\*\'t be an object'),
+    (r"TypeError: ('\w+' object is not subscriptable|slice indices must be integers)|KeyError: slice\(",
+     r'JinjaError: runtime\("Slice (requires|bounds)'),
+    (r"TypeError: object of type '\w+' has no len\(\)", r'JinjaError: runtime\("length filter requires'),
+    (r"TypeError: '[<>]=?' not supported between instances of",
+     r'JinjaError: runtime\("Cannot compare values of different types'),
 ]
 
 
-# Errors where swift-jinja has no value to give: (label, description, pattern of its error).
-FAILURES = [
-    ("bigint", "an integer is outside the range of Int",
-     r'JinjaError: runtime\("(Cannot convert -?\d\S* to an integer|Integer overflow)'),
-    # Jinja2 refuses a list or a dictionary as a key too, so its key is another type here.
-    ("key-tuple", "a dictionary key can't be a tuple or a range, which are arrays",
-     r'JinjaError: runtime\("Object key can\\*\'t be an array'),
-    ("key-object", "a dictionary key can't be an object such as `loop`",
-     r'JinjaError: runtime\("Object key can\\*\'t be an object'),
-]
+def same_cause(jinja_error, swift_error):
+    """Whether an error of Jinja2 and an error of swift-jinja are known to have the same cause."""
+    return any(re.match(jinja, jinja_error) and re.match(swift, swift_error) for jinja, swift in SAME_ERRORS)
 
 
 def label(case, jr, sr, cls):
@@ -108,10 +119,6 @@ def label(case, jr, sr, cls):
         return cls
     if jr.get("standins"):
         return "+".join(jr["standins"])
-    if cls == "b":
-        for key, _description, pattern in FAILURES:
-            if re.match(pattern, sr["error"]):
-                return key
     if "relaxed_error" in jr:
         for key, _description, pattern in LENIENCIES:
             if re.match(pattern, jr["relaxed_error"]):
@@ -123,4 +130,4 @@ def label(case, jr, sr, cls):
 
 def describe():
     """The description of each part of a label."""
-    return {**STANDINS, "branch": "a missing type leads to a branch that Jinja2 rejects", **{key: description for key, description, _pattern in LENIENCIES + FAILURES}}
+    return {**STANDINS, "branch": "a missing type leads to a branch that Jinja2 rejects", **{key: description for key, description, _pattern in LENIENCIES}}

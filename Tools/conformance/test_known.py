@@ -24,6 +24,8 @@ class LabelTests(unittest.TestCase):
     def test_an_unknown_error_is_unlabeled(self):
         self.assertIsNone(self.label("b", {"ok": True, "output": ""},
                                      {"ok": False, "error": 'JinjaError: runtime("Unrelated failure")'}))
+        self.assertIsNone(self.label("b", {"ok": True, "output": "2"},
+                                     {"ok": False, "error": 'JinjaError: runtime("Integer overflow in 1 + 1")'}))
         self.assertIsNone(self.label("c", {"ok": False, "error": "KeyError: 'a'", "relaxed_error": "KeyError: 'a'"},
                                      {"ok": True, "output": ""}))
 
@@ -109,6 +111,7 @@ class RenderedLabelTests(unittest.TestCase):
         # Both engines refuse a list and a dictionary.
         self.assertLabel("{{ {[1]: 1} }}", ("d", None))
         self.assertLabel("{{ {{}: 1} }}", ("d", None))
+        self.assertLabel("{% if ''.tool_calls[''] in none %}{% endif %}", ("d", None))
         self.assertLabel("{{ {none: 1, 1.5: 2}['a'] }}{{ {'a': 1, 2: 3} }}", ("match", None))
 
     def test_dictionary_in_the_form_of_a_group(self):
@@ -123,7 +126,7 @@ class RenderedLabelTests(unittest.TestCase):
 
     def test_failure_from_a_missing_type(self):
         # A generator is true in Jinja2 even if it has no items.
-        self.assertLabel("{% if not []|map('upper') %}{{ 1.a.b() }}{% endif %}", ("b", "generator"))
+        self.assertLabel("{% if not []|map('upper') %}{{ x|int }}{% endif %}", ("b", "generator+bigint"), {"x": 1e22})
 
     def test_lenient_templates(self):
         for template, label in [
@@ -146,6 +149,10 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ 1|list }}", "filter-value"),
             ("{{ 1|xmlattr }}", "filter-value"),
             ("{{ 1.5|round('ceil') }}", "round"),
+            ("{{ missing|attr('role') }}", "undefined"),
+            ("{{ range(3)|tojson('') }}", "range"),
+            ("{% for x in [1] %}{{ x }}{% else %}{% break %}{% endfor %}", "loopctl-outside"),
+            ("{% if 1 if 0 else 1 %}a{% elif 1 if 1 %}b{% endif %}", "condexpr-in-tag"),
             ("{% macro m() %}{% endmacro %}{% call m() %}{% endcall %}", "unused-caller"),
         ]:
             self.assertLabel(template, ("c", label))
@@ -154,24 +161,79 @@ class RenderedLabelTests(unittest.TestCase):
         for template, label in [
             ("{% set x = 'inf'|float %}{{ x }}", "folding"),
             ("{% if 'nan'|float %}{% endif %}", "folding"),
+            ("{% set x = 'inf'|float|round('') %}{{ x }}", "folding+round"),
+            ("{% set x = 'nan'|float|round('') %}{{ x }}{{ missing.a.b }}", "folding+undefined+round"),
         ]:
             self.assertLabel(template, ("c", label))
         for template in ["{{ 5[1:] is undefined }}", "{{ none[1:] }}", "{{ {'a': 1}[1:] }}", "{{ [1, 2]['a':] }}"]:
             self.assertLabel(template, ("b", "folding"))
         # The variable isn't a constant, so both engines refuse the slice.
         self.assertLabel("{{ x[1:] }}", ("d", None), {"x": 5})
+        # The variable isn't a constant, so the filter raises the error.
+        self.assertLabel("{{ x|round('') }}", ("c", "round"), {"x": 1.5})
 
     def test_large_integers(self):
         self.assertLabel("{{ x|int }}", ("b", "bigint"), {"x": 1e22})
-        self.assertLabel("{{ x + 1 }}", ("b", "bigint"), {"x": 9223372036854775807})
+        for template in ["{{ x + 1 }}", "{{ x * 2 }}", "{{ 2 ** 70 }}", "{{ [x, 1]|sum }}", "{{ 9223372036854775808 }}",
+                         "{{ '99999999999999999999'|int(3) }}"]:
+            self.assertLabel(template, ("b", "bigint"), {"x": 9223372036854775807})
+        self.assertLabel("{{ x|filesizeformat }}", ("b", "bigint"), {"x": -1e22})
+        self.assertLabel("{{ x }}{{ x|abs }}", ("a", "bigint"), {"x": 99999999999999999999})
 
-    def test_other_differences_beside_a_known_one_are_unlabeled(self):
-        # random never gives the same result in both engines for a string this long.
-        long = "|".join(str(i) for i in range(5000))
-        for template in ["{{ (1, 2) }}{{ s.split('|')|random }}", "{{ missing.a }}{{ s.split('|')|random }}"]:
-            case = {"template": template, "context": {"s": long}, "mode": "default", "options": {}}
-            with self.subTest(template=template):
-                self.assertIsNone(self.engines.labeled(case)[3])
+    def test_a_label_does_not_depend_on_an_earlier_case(self):
+        case = {"template": "{{ s|random }}{{ missing|xmlattr }}", "context": {"s": "a" * 9}, "mode": "default", "options": {}}
+        self.assertEqual([self.engines.labeled(case)[3] for _ in range(3)], ["undefined-use"] * 3)
+        case["context"]["s"] = [*range(1000)]
+        self.assertEqual(len({self.engines.j.render(case)["partial"] for _ in range(5)}), 1)
+
+    def test_some_stand_ins_explain_a_case_that_all_of_them_do_not(self):
+        for template, label in [
+            ("{{ (1,) }}{{ [1] is sameas [true] }}", "tuple"),
+            ("{{ (1,) is sameas [1] }}", "tuple+identity"),
+            ("{{ [1, [2]] is sameas [1, [2]] }}", "identity"),
+        ]:
+            self.assertLabel(template, ("a", label))
+        for template in ["{{ [1] is sameas [true] }}", "{{ {'a': 1} is sameas {'a': 1.0} }}"]:
+            self.assertLabel(template, ("match", None))
+
+    def assertFault(self, template, wrong, right=None, context=None):
+        """Check that a wrong result of swift-jinja has no label, and that the right one has the label `right`.
+
+        A string is an output, and an exception holds the message of an error.
+        """
+        case = {"template": template, "context": context or {}, "mode": "default", "options": {}}
+        with self.subTest(template=template):
+            jr = self.engines.j.render(case)
+            sr = ({"ok": True, "output": wrong} if isinstance(wrong, str)
+                  else {"ok": False, "error": f'JinjaError: runtime("{wrong}")'})
+            cls = oracle.classify(jr, sr)
+            self.assertIn(cls, ("a", "b", "c"))
+            self.assertIsNone(self.engines.with_label(case, jr, sr, cls)[3])
+            self.assertEqual(self.engines.labeled(case)[3], right)
+
+    def test_a_wrong_result_beside_a_known_difference_is_unlabeled(self):
+        error = RuntimeError
+        for template, wrong, right in [
+            # A wrong output before the error that Jinja2 raises.
+            ("{{ 1 / 2 }}{{ missing|xmlattr }}", "0.0", "undefined-use"),
+            ("{{ 1 / 2 }}{{ 1|list }}", "0.0[]", "filter-value"),
+            ("{{ (1,) }}{{ 1 / 2 }}{{ 1|list }}", "[1]0.0[]", "filter-value"),
+            ("{% if (d|items)[0] %}{{ 1 / 2 }}{{ 1|list }}{% endif %}", "0.0[]", "branch+filter-value"),
+            # A wrong error, where Jinja2 also fails with a stand-in.
+            ("{{ 1 / 0.5 }}{{ 5[1:] }}", error("Division by zero"), "folding"),
+            ("{{ 1 + 1 }}", error("Integer overflow in 1 + 1"), None),
+            ("{{ {1: 2} }}", error("Object key can't be an array"), None),
+            ("{{ {(1, 2): 1}|length }}", error("Unknown filter: length"), "key-tuple"),
+            ("{{ 1 + 1 }}{{ 9223372036854775807 + 1 }}", error("Unexpected value"), "bigint"),
+            # A wrong output that a stand-in must not give.
+            ("{{ [1] is sameas [true] }}", "True", None),
+            ("{{ {'a': 1} is sameas {'a': true} }}", "True", None),
+            ("{{ (1, 2) }}{{ 1 / 2 }}", "[1, 2]0.0", "tuple"),
+            ("{{ missing.a }}{{ 1 / 2 }}", "0.0", "undefined"),
+            ("{% if 1 if 0 %}a{% endif %}{{ 1 / 2 }}", "0.0", "condexpr-in-tag"),
+            ("{% if false %}{% break %}{% endif %}{{ 1 / 2 }}", "0.0", "loopctl-outside"),
+        ]:
+            self.assertFault(template, wrong, right, {"d": {"a": 1}})
 
     def test_fixed_differences_agree(self):
         for template in [
