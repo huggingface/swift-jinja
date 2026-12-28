@@ -147,7 +147,7 @@ indirect enum Expression: Hashable, Codable, Sendable {
     case ternary(Expression, test: Expression, alternate: Expression?)
 
     /// Function call with arguments and keyword arguments.
-    case call(Expression, [Expression], [String: Expression])
+    case call(Expression, [Expression], OrderedDictionary<String, Expression>)
 
     /// Member access (object.property or object[key]).
     case member(Expression, Expression, computed: Bool)
@@ -156,10 +156,17 @@ indirect enum Expression: Hashable, Codable, Sendable {
     case slice(Expression, start: Expression?, stop: Expression?, step: Expression?)
 
     /// Filter application to transform a value (`foo | filter(2)`)
-    case filter(Expression, String, [Expression], [String: Expression])
+    case filter(Expression, String, [Expression], OrderedDictionary<String, Expression>)
 
     /// `is` test (`foo is divisibleby(2)`)
     case test(Expression, String, [Expression], negated: Bool)
+}
+
+/// A filter with its arguments, as in the head of a `filter` or `set` block.
+struct FilterCall: Hashable, Codable, Sendable {
+    let name: String
+    let arguments: [Expression]
+    let keywordArguments: OrderedDictionary<String, Expression>
 }
 
 /// A control flow statement that affects template execution.
@@ -168,7 +175,7 @@ enum Statement: Hashable, Codable, Sendable {
     case program([Node])
 
     /// Variable assignment statement.
-    case set(target: Expression, value: Expression?, body: [Node])
+    case set(target: Expression, value: Expression?, filters: [FilterCall] = [], body: [Node])
 
     /// A test and the nodes to execute if it's true.
     struct Branch: Hashable, Codable, Sendable {
@@ -201,7 +208,7 @@ enum Statement: Hashable, Codable, Sendable {
     case call(callable: Expression, callerArgs: [Expression]?, body: [Node])
 
     /// Applies a filter to a block of content.
-    case filter(filterExpr: Expression, body: [Node])
+    case filter([FilterCall], body: [Node])
 
     /// Marks a generation block for training/inference purposes (HuggingFace extension).
     ///

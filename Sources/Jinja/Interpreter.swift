@@ -386,7 +386,7 @@ enum Interpreter {
         case let .filter(operand, filterName, args, kwargs):
             let operandValue = try evaluateExpression(operand, env: env)
             let argValues = try [operandValue] + args.map { try evaluateExpression($0, env: env) }
-            let kwargValues = try kwargs.mapValues { try evaluateExpression($0, env: env) }
+            let kwargValues = try evaluateKeywordArguments(kwargs, env: env)
             return try evaluateFilter(filterName, argValues, kwargs: kwargValues, env: env)
 
         case let .test(operand, testName, args, negated):
@@ -414,7 +414,7 @@ enum Interpreter {
                 }
             }
 
-            let kwargs = try kwargsExpr.mapValues { try evaluateExpression($0, env: env) }
+            let kwargs = try evaluateKeywordArguments(kwargsExpr, env: env)
 
             switch callableValue {
             case .function(let function):
@@ -577,18 +577,14 @@ enum Interpreter {
                 }
             }
 
-        case let .set(target, value, body):
-            if let valueExpr = value {
-                let evaluatedValue = try evaluateExpression(valueExpr, env: env)
-                try assign(target: target, value: evaluatedValue, env: env)
+        case let .set(target, value, filters, body):
+            let assigned: Value
+            if let value {
+                assigned = try evaluateExpression(value, env: env)
             } else {
-                // Like Jinja2, assignments in the block body stay local to the block.
-                var bodyBuffer = ""
-                try interpret(body, env: Environment(parent: env), into: &bodyBuffer)
-                let renderedBody = bodyBuffer
-                let valueToAssign = Value.string(renderedBody)
-                try assign(target: target, value: valueToAssign, env: env)
+                assigned = try evaluateBlock(body, filters: filters, env: env)
             }
+            try assign(target: target, value: assigned, env: env)
 
         case let .macro(name, parameters, defaults, body):
             try registerMacro(
@@ -605,7 +601,7 @@ enum Interpreter {
         case let .call(callExpr, callerParameters, body):
             let callable: Expression
             let args: [Expression]
-            let kwargs: [String: Expression]
+            let kwargs: OrderedDictionary<String, Expression>
             switch callExpr {
             case let .call(c, a, k):
                 callable = c
@@ -639,7 +635,7 @@ enum Interpreter {
             }
 
             let finalArgs = try args.map { try evaluateExpression($0, env: env) }
-            let finalKwargs = try kwargs.mapValues { try evaluateExpression($0, env: env) }
+            let finalKwargs = try evaluateKeywordArguments(kwargs, env: env)
 
             switch callableValue {
             case .function(let function):
@@ -657,31 +653,8 @@ enum Interpreter {
                 throw JinjaError.runtime("Cannot call non-function value")
             }
 
-        case let .filter(filterExpr, body):
-            // Like Jinja2, assignments in the block body stay local to the block,
-            // and the filter's arguments see them.
-            let blockEnv = Environment(parent: env)
-            var bodyBuffer = ""
-            try interpret(body, env: blockEnv, into: &bodyBuffer)
-            let renderedBody = bodyBuffer
-
-            if case let .filter(_, name, args, _) = filterExpr {
-                var filterArgs = [Value.string(renderedBody)]
-                filterArgs.append(contentsOf: try args.map { try evaluateExpression($0, env: blockEnv) })
-                // TODO: Handle kwargs in filters if necessary
-                let filteredValue = try evaluateFilter(name, filterArgs, kwargs: [:], env: blockEnv)
-                buffer.append(filteredValue.description)
-            } else if case let .identifier(name) = filterExpr {
-                let filteredValue = try evaluateFilter(
-                    name,
-                    [.string(renderedBody)],
-                    kwargs: [:],
-                    env: blockEnv
-                )
-                buffer.append(filteredValue.description)
-            } else {
-                throw JinjaError.runtime("Invalid filter expression in filter statement")
-            }
+        case let .filter(filters, body):
+            buffer.append(try evaluateBlock(body, filters: filters, env: env).description)
 
         case let .generation(body):
             // transformers renders the body as a call block,
@@ -697,18 +670,14 @@ enum Interpreter {
 
     static func executeStatement(_ statement: Statement, env: Environment) throws {
         switch statement {
-        case let .set(target, value, body):
-            if let valueExpr = value {
-                let evaluatedValue = try evaluateExpression(valueExpr, env: env)
-                try assign(target: target, value: evaluatedValue, env: env)
+        case let .set(target, value, filters, body):
+            let assigned: Value
+            if let value {
+                assigned = try evaluateExpression(value, env: env)
             } else {
-                // Like Jinja2, assignments in the block body stay local to the block.
-                var bodyBuffer = ""
-                try interpret(body, env: Environment(parent: env), into: &bodyBuffer)
-                let renderedBody = bodyBuffer
-                let valueToAssign = Value.string(renderedBody)
-                try assign(target: target, value: valueToAssign, env: env)
+                assigned = try evaluateBlock(body, filters: filters, env: env)
             }
+            try assign(target: target, value: assigned, env: env)
 
         case let .macro(name, parameters, defaults, body):
             try registerMacro(
@@ -723,6 +692,40 @@ enum Interpreter {
         case .if, .for, .program, .break, .continue, .call, .filter, .generation:
             break
         }
+    }
+
+    /// Renders the body of a `filter` or `set` block, and applies the block's filters to the output.
+    ///
+    /// Like Jinja2, assignments in the body stay local to the block,
+    /// and the filters' arguments see them.
+    private static func evaluateBlock(
+        _ body: [Node],
+        filters: [FilterCall],
+        env: Environment
+    ) throws -> Value {
+        let blockEnv = Environment(parent: env)
+        var buffer = ""
+        try interpret(body, env: blockEnv, into: &buffer)
+        return try filters.reduce(.string(buffer)) { value, filter in
+            try evaluateFilter(
+                filter.name,
+                [value] + filter.arguments.map { try evaluateExpression($0, env: blockEnv) },
+                kwargs: evaluateKeywordArguments(filter.keywordArguments, env: blockEnv),
+                env: blockEnv
+            )
+        }
+    }
+
+    /// Evaluates keyword arguments in the order of the call.
+    private static func evaluateKeywordArguments(
+        _ arguments: OrderedDictionary<String, Expression>,
+        env: Environment
+    ) throws -> [String: Value] {
+        var values = [String: Value](minimumCapacity: arguments.count)
+        for (name, expression) in arguments {
+            values[name] = try evaluateExpression(expression, env: env)
+        }
+        return values
     }
 
     static func assign(target: Expression, value: Value, env: Environment) throws {
@@ -1081,8 +1084,9 @@ enum Interpreter {
                 switch statement {
                 case let .program(nodes), let .generation(nodes):
                     return bodyReadsLaterItems(nodes)
-                case let .set(target, value, body):
+                case let .set(target, value, filters, body):
                     return readsLaterItems(target) || value.map(readsLaterItems) == true
+                        || filters.contains(where: readsLaterItems)
                         || bodyReadsLaterItems(body)
                 case let .if(branches, elseBody):
                     return branches.contains { readsLaterItems($0.test) || bodyReadsLaterItems($0.body) }
@@ -1099,8 +1103,8 @@ enum Interpreter {
                     return readsLaterItems(callable)
                         || (callerArgs ?? []).contains(where: readsLaterItems)
                         || bodyReadsLaterItems(body)
-                case let .filter(filterExpr, body):
-                    return readsLaterItems(filterExpr) || bodyReadsLaterItems(body)
+                case let .filter(filters, body):
+                    return filters.contains(where: readsLaterItems) || bodyReadsLaterItems(body)
                 }
             }
         }
@@ -1108,6 +1112,11 @@ enum Interpreter {
 
     /// Returns whether an expression may read a `loop` attribute
     /// that needs the later items of the loop.
+    private static func readsLaterItems(_ filter: FilterCall) -> Bool {
+        filter.arguments.contains(where: readsLaterItems)
+            || filter.keywordArguments.values.contains(where: readsLaterItems)
+    }
+
     private static func readsLaterItems(_ expr: Expression) -> Bool {
         switch expr {
         case let .member(.identifier("loop"), .identifier(name), computed: false):

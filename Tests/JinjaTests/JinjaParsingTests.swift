@@ -31,4 +31,31 @@ struct JinjaParsingTests {
     func whitespaceControl(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let blocksAndExpressionsCases: [Jinja2Case] = [
+        Jinja2Case(template: "{% set x | upper %}ab{% endset %}{{ x }}", output: "AB"),
+        Jinja2Case(template: "{% set x | replace('a', 'b') | upper %}ab{% endset %}{{ x }}", output: "BB"),
+        Jinja2Case(template: "{% filter indent(2, first=true) %}a{% endfilter %}", output: "  a"),
+        Jinja2Case(template: "{% filter trim | upper %} a {% endfilter %}", output: "A"),
+        Jinja2Case(template: "{% filter replace('a', 'b') %}a{% set y = 1 %}{% endfilter %}{{ y }}", output: "b"),
+        Jinja2Case(
+            template: "{{ ('a' if true if false) ~ '|' ~ ('b' if false if true) ~ ('c' if true if true else 'd') }}",
+            output: "|c"
+        ),
+        Jinja2Case(template: "{{ 'a' if false else 'b' if true if true }}", output: "b"),
+        Jinja2Case(
+            template: "{{ [1, 2][0, 1] is undefined }}{{ {'a': 1}['a', 'b'] is undefined }}",
+            output: "TrueTrue"
+        ),
+        Jinja2Case(template: "{{ 'a-b'.split('-',) }}{{ [3, 1]|sort(reverse=true,) }}", output: "['a', 'b'][3, 1]"),
+        Jinja2Case(template: "{% set a, b = [1, 2] %}{{ a }}{{ b }}", output: "12"),
+    ]
+
+    @Test(
+        "Filter blocks, chained inline ifs, tuple subscripts, and trailing commas",
+        arguments: blocksAndExpressionsCases
+    )
+    func blocksAndExpressions(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

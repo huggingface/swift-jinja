@@ -233,20 +233,30 @@ struct Parser: Sendable {
     }
 
     private mutating func parseSetStatement() throws -> Statement {
-        let target = try parseExpressionSequence()
+        let target = try parseAssignmentTarget()
 
         if match(.equals) {
             let value = try parseExpressionSequence()
             try consume(.closeStatement, message: "Expected '%}' after set statement.")
             return .set(target: target, value: value, body: [])
         } else {
+            // As in Jinja2, `{% set x | upper %}` filters the block's output.
+            let filters = match(.pipe) ? try parseFilterCalls() : []
             try consume(.closeStatement, message: "Expected '%}' after set statement.")
             let body = try parseNodesUntil([.endset])
             try consume(.openStatement, message: "Expected '{%' for endset.")
             try consume(.endset, message: "Expected 'endset'.")
             try consume(.closeStatement, message: "Expected '%}' after endset.")
-            return .set(target: target, value: nil, body: body)
+            return .set(target: target, value: nil, filters: filters, body: body)
         }
+    }
+
+    private mutating func parseAssignmentTarget() throws -> Expression {
+        var targets = [try parseAccess()]
+        while match(.comma) {
+            targets.append(try parseAccess())
+        }
+        return targets.count == 1 ? targets[0] : .tuple(targets)
     }
 
     private mutating func parseMacroStatement() throws -> Statement {
@@ -298,7 +308,7 @@ struct Parser: Sendable {
     }
 
     private mutating func parseFilterStatement() throws -> Statement {
-        let filterExpr = try parseExpression()
+        let filters = try parseFilterCalls()
 
         try consume(.closeStatement, message: "Expected '%}' after filter statement.")
 
@@ -308,7 +318,7 @@ struct Parser: Sendable {
         try consume(.endfilter, message: "Expected 'endfilter'.")
         try consume(.closeStatement, message: "Expected '%}' after endfilter.")
 
-        return .filter(filterExpr: filterExpr, body: body)
+        return .filter(filters, body: body)
     }
 
     private mutating func parseGenerationStatement() throws -> Statement {
@@ -341,17 +351,14 @@ struct Parser: Sendable {
     }
 
     private mutating func parseTernary() throws -> Expression {
-        let expr = try parseOr()
+        var expr = try parseOr()
 
-        if match(.if) {
+        // As in Jinja2, `a if b if c` is `(a if b) if c`.
+        while match(.if) {
             let test = try parseOr()
-            var alternate: Expression?
-
-            if match(.else) {
-                alternate = try parseExpression()
-            }
-
-            return .ternary(expr, test: test, alternate: alternate)
+            let alternate = match(.else) ? try parseExpression() : nil
+            try descend()
+            expr = .ternary(expr, test: test, alternate: alternate)
         }
 
         return expr
@@ -512,17 +519,9 @@ struct Parser: Sendable {
         var expr = operand
         while true {
             if match(.pipe) {
-                let filterName = try consumeIdentifier()
-                var args: [Expression] = []
-                var kwargs: [String: Expression] = [:]
-
-                if match(.openParen) {
-                    (args, kwargs) = try parseArguments()
-                    try consume(.closeParen, message: "Expected ')' after filter arguments.")
-                }
-
+                let filter = try parseFilterCall()
                 try descend()
-                expr = .filter(expr, filterName, args, kwargs)
+                expr = .filter(expr, filter.name, filter.arguments, filter.keywordArguments)
             } else if match(.is) {
                 try descend()
                 expr = try parseTest(expr)
@@ -537,6 +536,25 @@ struct Parser: Sendable {
             }
         }
         return expr
+    }
+
+    /// Parses the filters of a `filter` or `set` block, such as `trim|indent(2)`.
+    private mutating func parseFilterCalls() throws -> [FilterCall] {
+        var filters = [try parseFilterCall()]
+        while match(.pipe) {
+            filters.append(try parseFilterCall())
+        }
+        return filters
+    }
+
+    private mutating func parseFilterCall() throws -> FilterCall {
+        let name = try consumeIdentifier()
+        guard match(.openParen) else {
+            return FilterCall(name: name, arguments: [], keywordArguments: [:])
+        }
+        let (arguments, keywordArguments) = try parseArguments()
+        try consume(.closeParen, message: "Expected ')' after filter arguments.")
+        return FilterCall(name: name, arguments: arguments, keywordArguments: keywordArguments)
     }
 
     private mutating func parseTest(_ operand: Expression) throws -> Expression {
@@ -593,8 +611,13 @@ struct Parser: Sendable {
                     try descend()
                     expr = .slice(expr, start: start, stop: stop, step: step)
                 } else if let index = start {
+                    // As in Jinja2, `x[a, b]` is `x[(a, b)]`.
+                    var elements = [index]
+                    while match(.comma) {
+                        elements.append(try parseExpression())
+                    }
                     try descend()
-                    expr = .member(expr, index, computed: true)
+                    expr = .member(expr, elements.count == 1 ? index : .tuple(elements), computed: true)
                 } else {
                     // As in Jinja2, `x[]` is `x[()]`.
                     try descend()
@@ -744,9 +767,10 @@ struct Parser: Sendable {
         }
     }
 
-    private mutating func parseArguments() throws -> ([Expression], [String: Expression]) {
+    private mutating func parseArguments() throws -> ([Expression], OrderedDictionary<String, Expression>) {
         var args: [Expression] = []
-        var kwargs: [String: Expression] = [:]
+        var kwargs: OrderedDictionary<String, Expression> = [:]
+        var hasSplat = false
 
         if !check(.closeParen) {
             repeat {
@@ -759,12 +783,21 @@ struct Parser: Sendable {
                     advance()  // consume identifier
                     advance()  // consume equals
                     let value = try parseExpression()
-                    kwargs[String(lookahead.value)] = value
+                    guard kwargs.updateValue(value, forKey: String(lookahead.value)) == nil else {
+                        throw JinjaError.parser("Keyword argument '\(lookahead.value)' is repeated.")
+                    }
                 } else {
-                    let arg = try parseExpression()
-                    args.append(arg)
+                    // As in Jinja2, `*args` can follow keyword arguments,
+                    // but no positional argument can follow either.
+                    let isSplat = check(.multiply)
+                    guard !hasSplat, isSplat || kwargs.isEmpty else {
+                        throw JinjaError.parser("Positional argument follows keyword argument or '*' argument.")
+                    }
+                    hasSplat = isSplat
+                    args.append(try parseExpression())
                 }
-            } while match(.comma)
+                // As in Python, a comma can follow the last argument.
+            } while match(.comma) && !check(.closeParen)
         }
 
         return (args, kwargs)
