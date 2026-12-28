@@ -2154,9 +2154,6 @@ private func pythonSetKey(_ value: Value) -> Value {
         return value.booleanAsInt
     case let .double(double):
         return Int(exactly: double).map(Value.int) ?? value
-    case let .string(string) where string.utf8.contains(where: { $0 >= 0x80 }):
-        // Python doesn't equate a precomposed character with its decomposed form.
-        return .array([.undefined] + string.unicodeScalars.map { .int(Int($0.value)) })
     case let .array(items):
         return .array(items.map(pythonSetKey))
     case let .object(object) where Namespace.get(object) == nil:

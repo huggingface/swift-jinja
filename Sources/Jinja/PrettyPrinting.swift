@@ -33,7 +33,7 @@ private struct PrettyPrinter {
             output += "]"
         case let .object(object) where Namespace.get(object) == nil:
             output += "{"
-            let keys = object.keys.sorted(by: Self.isBefore)
+            let keys = object.keys.sorted()
             for (index, key) in keys.enumerated() {
                 if index > 0 { newline(indent + 1) }
                 let isLast = index == keys.count - 1
@@ -97,11 +97,6 @@ private struct PrettyPrinter {
         output += ",\n" + String(repeating: " ", count: indent)
     }
 
-    private static func isBefore(_ lhs: ObjectKey, _ rhs: ObjectKey) -> Bool {
-        if case let .string(lhs) = lhs, case let .string(rhs) = rhs { return lhs.isPythonLess(than: rhs) }
-        return lhs < rhs
-    }
-
     /// The matches of `\S*\s*` in a line.
     private static func partsWithWhitespace(_ line: String) -> [String] {
         var parts: [String] = []
@@ -124,7 +119,7 @@ private struct PrettyPrinter {
             return .array(items.map(sortingKeys))
         case let .object(object) where Namespace.get(object) == nil:
             var sorted = object.mapValues(sortingKeys)
-            sorted.sort { isBefore($0.key, $1.key) }
+            sorted.sort { $0.key < $1.key }
             return .object(sorted)
         default:
             return value

@@ -150,4 +150,30 @@ struct CodePointTests {
     func refusedLimits(_ template: String) {
         #expect(throws: JinjaError.self) { try Template(template).render([:]) }
     }
+
+    static let nestedCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ [t] in [[s]] }}{{ [t] in [[t]] }}{{ (t,) is in [(s,)] }}{{ {'a': t} in [{'a': s}] }}{{ [t, (missing, 233)]|unique|list|length }}{{ [(t,), (s,), (t,)]|unique|list|length }}",
+            context: #"{"s":"e\u0301","t":"\u00e9"}"#,
+            output: "FalseTrueFalseFalse22"
+        )
+    ]
+
+    @Test("values and keys compare by code points", arguments: nestedCases)
+    func nested(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    @Test("keys that are canonically equivalent have an order")
+    func keyOrder() {
+        let decomposed = ObjectKey.string("e\u{301}")
+        let precomposed = ObjectKey.string("\u{E9}")
+        #expect(decomposed != precomposed)
+        #expect(decomposed < precomposed)
+        #expect(precomposed.compare(decomposed) == .orderedDescending)
+        #expect(precomposed.compare(precomposed) == .orderedSame)
+        #expect(ObjectKey.string("A").compare("a", options: .caseInsensitive) == .orderedSame)
+        #expect(Value.string("e\u{301}") != Value.string("\u{E9}"))
+    }
 }

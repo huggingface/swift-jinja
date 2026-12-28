@@ -518,7 +518,6 @@ public enum Value: Sendable {
     func canBeSameObject(as other: Value) -> Bool {
         switch (self, other) {
         case let (.double(a), .double(b)) where a.isNaN: b.isNaN
-        case let (.string(a), .string(b)): a.isPythonEqual(to: b)
         case (.object, .object): self == other && isEquivalent(to: other)
         default: self == other
         }
@@ -693,9 +692,12 @@ extension Unicode.Scalar {
 
 extension Value: Equatable {
     /// Compares two values for equality.
+    ///
+    /// Strings are equal if they have the same code points,
+    /// so a precomposed character doesn't equal its decomposed form.
     public static func == (lhs: Value, rhs: Value) -> Bool {
         switch (lhs, rhs) {
-        case let (.string(lhs), .string(rhs)): return lhs == rhs
+        case let (.string(lhs), .string(rhs)): return lhs.isPythonEqual(to: rhs)
         case let (.double(lhs), .double(rhs)): return lhs == rhs
         case let (.int(lhs), .int(rhs)): return lhs == rhs
         case let (.boolean(lhs), .boolean(rhs)): return lhs == rhs
@@ -962,7 +964,7 @@ public enum ObjectKey: Hashable, Sendable {
     /// Compares this key to another key.
     ///
     /// Integer keys compare numerically and sort before string keys.
-    /// String keys compare lexicographically using the given options.
+    /// String keys compare by code points, or as Foundation compares them if there are options.
     ///
     /// - Parameters:
     ///   - other: The key to compare against.
@@ -978,7 +980,9 @@ public enum ObjectKey: Hashable, Sendable {
             if a > b { return .orderedDescending }
             return .orderedSame
         case let (.string(a), .string(b)):
-            return a.compare(b, options: options)
+            guard options.isEmpty else { return a.compare(b, options: options) }
+            if a.isPythonLess(than: b) { return .orderedAscending }
+            return b.isPythonLess(than: a) ? .orderedDescending : .orderedSame
         case (.int, .string):
             return .orderedAscending
         case (.string, .int):
