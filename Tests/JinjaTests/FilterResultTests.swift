@@ -239,4 +239,45 @@ struct FilterResultTests {
     func groupItems(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let roundingCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ x|round(1, 'ceil') }}|{{ x|round(400, 'ceil') }}|{{ x|round(-3, 'ceil') }}|{{ (x + 3)|round(1, 'floor') }}",
+            context: #"{"x":9007199254740988}"#,
+            output: "9007199254740988.0|9007199254740988.0|9007199254741000.0|9007199254740991.0"
+        ),
+        Jinja2Case(
+            template:
+                "{{ 2.5|round(none) }}|{{ 3.5|round(none) }}|{{ x|round(true) }}|{{ x|round(true, 'ceil') }}|{{ x|round(-323, 'ceil') }}",
+            context: #"{"x":3.14159}"#,
+            output: "2|4|3.1|3.2|inf"
+        ),
+        Jinja2Case(
+            template: "{{ x|float|round }}|{{ x|float|round(1) }}|{{ 'nan'|float|round }}",
+            context: #"{"x":"-inf"}"#,
+            output: "-inf|-inf|nan"
+        ),
+    ]
+
+    @Test("round of infinite values, large integers, and booleans", arguments: roundingCases)
+    func rounding(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    @Test(
+        "round refuses a value or precision without a result",
+        arguments: [
+            "{{ 'inf'|float|round(0, 'floor') }}",
+            "{{ '-inf'|float|round(1, 'ceil') }}",
+            "{{ 'nan'|float|round(0, 'ceil') }}",
+            "{{ 'inf'|float|round(none) }}",
+            "{{ 1.5|round(400, 'floor') }}",
+            "{{ 1000.0|round(308, 'floor') }}",
+            "{{ 1|round(-400, 'ceil') }}",
+        ]
+    )
+    func refusedRounding(_ template: String) {
+        #expect(throws: JinjaError.self) { try Template(template).render(["x": .null]) }
+    }
 }

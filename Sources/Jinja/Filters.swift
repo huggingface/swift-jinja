@@ -1323,8 +1323,9 @@ public enum Filters {
             defaults: ["precision": .int(0), "method": .string("common")]
         )
 
+        // Python's booleans are the integers 0 and 1.
         let precision: Int
-        if case let .int(p) = arguments["precision"]! {
+        if case let .int(p) = arguments["precision"]!.booleanAsInt {
             precision = p
         } else {
             precision = 0
@@ -1345,8 +1346,14 @@ public enum Filters {
                 return .int(try pythonRound(intValue, precision: precision))
             }
             number = Double(intValue)
+            // Python multiplies and divides the integer exactly.
+            if precision >= 0 { return .double(number) }
         case let .double(doubleValue):
             if method == "common" {
+                // Like Python's `round`, rounding without a precision gives an integer.
+                guard arguments["precision"] != .null else {
+                    return .int(try truncatedInt(doubleValue.rounded(.toNearestOrEven)))
+                }
                 return .double(try pythonRound(doubleValue, precision: precision))
             }
             number = doubleValue
@@ -1354,16 +1361,16 @@ public enum Filters {
             return value  // Or throw error
         }
 
+        guard method == "ceil" || method == "floor" else { return .double(number) }
+        let divisor = pow(10.0, Double(precision))
+        let scaled = number * divisor
+        // Python has no integer for these, and no power of ten outside the range of a float.
+        guard scaled.isFinite, divisor.isFinite, divisor != 0 else {
+            throw JinjaError.runtime("Cannot round \(value) to \(precision) digits with \(method)")
+        }
         // Python's `ceil` and `floor` return an integer, which has no negative zero,
         // so add positive zero to clear the sign.
-        if method == "ceil" {
-            let divisor = pow(10.0, Double(precision))
-            return .double((ceil(number * divisor) + 0.0) / divisor)
-        } else if method == "floor" {
-            let divisor = pow(10.0, Double(precision))
-            return .double((floor(number * divisor) + 0.0) / divisor)
-        }
-        return .double(number)
+        return .double((scaled.rounded(method == "ceil" ? .up : .down) + 0.0) / divisor)
     }
 
     /// Capitalizes each word in a string.
