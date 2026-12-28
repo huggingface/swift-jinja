@@ -1029,22 +1029,11 @@ public enum Filters {
             if value == .null || value == .undefined { continue }
             let keyString = key
             // Validate key doesn't contain invalid characters
-            if keyString.contains(" ") || keyString.contains("/") || keyString.contains(">")
-                || keyString.contains("=")
-            {
+            if keyString.unicodeScalars.contains(where: " \t\n\r\u{0B}\u{0C}/>=".unicodeScalars.contains) {
                 throw JinjaError.runtime("Invalid character in XML attribute key: '\(keyString)'")
             }
-            let escapedValue =
-                namespace != nil
-                ? htmlEscape(value.description)
-                : value.description
-                    .replacingOccurrences(of: "&", with: "&amp;")
-                    .replacingOccurrences(of: "<", with: "&lt;")
-                    .replacingOccurrences(of: ">", with: "&gt;")
-                    .replacingOccurrences(of: "\"", with: "&quot;")
             if needsSpace { result += " " }
-            let escapedKey = namespace != nil ? htmlEscape(keyString) : keyString
-            result += "\(escapedKey)=\"\(escapedValue)\""
+            result += "\(htmlEscape(keyString))=\"\(htmlEscape(value.description))\""
             needsSpace = true
         }
         if autospace && !result.isEmpty {
@@ -1939,6 +1928,8 @@ public enum Filters {
     }
 
     /// Converts URLs in text into clickable links.
+    ///
+    /// Like Jinja2, it escapes the text for HTML, both inside and outside the links.
     @Sendable public static func urlize(
         _ args: [Value],
         kwargs: [String: Value] = [:],
@@ -2016,6 +2007,7 @@ public enum Filters {
         for match in matches {
             let range = match.range
             if range.location > lastIndex {
+                // `\s` matches no character that HTML escapes.
                 result += nsText.substring(with: NSRange(location: lastIndex, length: range.location - lastIndex))
             }
             let word = nsText.substring(with: range)
@@ -2032,7 +2024,7 @@ public enum Filters {
                 core.removeLast()
             }
 
-            var replacement = word
+            var replacement = htmlEscape(word)
             if !core.isEmpty {
                 let lower = core.lowercased()
                 let hasScheme = core.contains(":")
@@ -2068,7 +2060,8 @@ public enum Filters {
                     let escapedUrl = htmlEscape(url)
                     let escapedDisplayUrl = htmlEscape(displayUrl)
                     replacement =
-                        "\(prefix)<a href=\"\(escapedUrl)\"\(buildAttributes())>\(escapedDisplayUrl)</a>\(suffix)"
+                        "\(htmlEscape(prefix))<a href=\"\(escapedUrl)\"\(buildAttributes())>\(escapedDisplayUrl)</a>"
+                        + htmlEscape(suffix)
                 }
             }
 
@@ -2211,12 +2204,16 @@ private func softString(_ value: Value?) -> String {
 /// - Parameter string: The string to escape.
 /// - Returns: An HTML-safe copy of `string`.
 private func htmlEscape(_ string: String) -> String {
-    string
-        .replacingOccurrences(of: "&", with: "&amp;")
-        .replacingOccurrences(of: "<", with: "&lt;")
-        .replacingOccurrences(of: ">", with: "&gt;")
-        .replacingOccurrences(of: "\"", with: "&#34;")
-        .replacingOccurrences(of: "'", with: "&#39;")
+    string.replacingCodePoints {
+        switch $0 {
+        case "&": return "&amp;"
+        case "<": return "&lt;"
+        case ">": return "&gt;"
+        case "\"": return "&#34;"
+        case "'": return "&#39;"
+        default: return nil
+        }
+    }
 }
 
 /// Escapes non-ASCII characters in a string as `\uXXXX` sequences.
