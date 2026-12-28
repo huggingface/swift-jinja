@@ -1556,7 +1556,7 @@ public enum Filters {
         }
         if !batch.isEmpty {
             // Like Jinja2, fill the last batch only when `fill_with` isn't none.
-            if fillWith != .null {
+            if fillWith != .null, batch.count != batchSize {
                 guard case let .int(batchSize) = lineCount else {
                     throw JinjaError.runtime("batch filter requires an integer linecount to fill the last batch")
                 }

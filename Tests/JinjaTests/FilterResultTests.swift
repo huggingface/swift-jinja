@@ -394,6 +394,7 @@ struct FilterResultTests {
                 "{{ [1, 2, 3]|batch(2.0)|list }}{{ [1, 2]|batch(true)|list }}{{ [1, 2]|batch('')|list }}{{ missing|batch(none, 1)|list }}",
             output: "[[1, 2], [3]][[1], [2]][[1, 2]][]"
         ),
+        Jinja2Case(template: "{{ [1, 2]|batch(2.0, 0)|list }}", output: "[[1, 2]]"),
         Jinja2Case(
             template:
                 "{{ 'abcdef'|truncate(5, leeway=1.5) }}{{ 'abcdef'|truncate(5.5) }}{{ 'abcdef'|truncate(5, leeway=0) }}",
