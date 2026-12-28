@@ -220,18 +220,23 @@ struct LexerPositionTests {
                 Token(kind: .eof, value: "", position: 7),
             ]
         ),
-        TokenCase(
-            source: "{{\u{301} x }}",
-            expected: [
-                Token(kind: .text, value: "{{\u{301} x }}", position: 0),
-                Token(kind: .eof, value: "", position: 7),
-            ]
-        ),
+        // As in Jinja2, a combining mark after a delimiter doesn't hide it.
         TokenCase(
             source: "{#\u{301} c #}x",
             expected: [
-                Token(kind: .text, value: "{#\u{301} c #}x", position: 0),
+                Token(kind: .comment, value: "\u{301} c ", position: 0),
+                Token(kind: .text, value: "x", position: 7),
                 Token(kind: .eof, value: "", position: 8),
+            ]
+        ),
+        TokenCase(
+            source: "{{ x }}\u{301}",
+            expected: [
+                Token(kind: .openExpression, value: "{{", position: 0),
+                Token(kind: .identifier, value: "x", position: 3),
+                Token(kind: .closeExpression, value: "}}", position: 5),
+                Token(kind: .text, value: "\u{301}", position: 6),
+                Token(kind: .eof, value: "", position: 7),
             ]
         ),
     ]
@@ -258,13 +263,9 @@ struct LexerPositionTests {
         // Unclosed comments
         ErrorCase(source: "é{# abc", message: "Unclosed comment at position 1"),
         ErrorCase(source: "\r\n👨‍👩‍👧{# 日本 #", message: "Unclosed comment at position 2"),
-        // A combining mark after a closing brace joins it into one character.
-        ErrorCase(source: "{{ x }}\u{301}y", message: "Unexpected character '}\u{301}' at position 6"),
-        ErrorCase(source: "{{ x }\u{301}}", message: "Unexpected character '}\u{301}' at position 5"),
-        ErrorCase(
-            source: "{% if x %}\u{301}{% endif %}",
-            message: "Unexpected character '}\u{301}' at position 9"
-        ),
+        // A combining mark isn't part of a tag.
+        ErrorCase(source: "{{\u{301} x }}", message: "Unexpected character '\u{301}' at position 1"),
+        ErrorCase(source: "{{ x }\u{301}}", message: "Unexpected character '\u{301}' at position 5"),
     ]
 
     @Test("Positions in lexer errors", arguments: errorCases)

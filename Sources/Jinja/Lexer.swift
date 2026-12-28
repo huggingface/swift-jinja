@@ -24,28 +24,62 @@ enum Lexer: Sendable {
         ">": .greater, ">=": .greaterEqual, "=": .equals, "|": .pipe,
     ]
 
-    /// Tokenizes a template source string into an array of tokens.
+    /// Tokenizes template source as Jinja2 does before it parses a template.
     ///
-    /// - Parameter source: The Jinja template source code to tokenize
+    /// Like Jinja2, this converts `\r\n` and `\r` to `\n`,
+    /// and removes one newline at the end unless `keepTrailingNewline` is on.
+    ///
+    /// - Parameters:
+    ///   - template: The Jinja template source code to tokenize
+    ///   - options: Options that control whitespace
     /// - Returns: An array of tokens representing the lexical structure
     /// - Throws: `JinjaError.lexer` if the source contains invalid syntax
-    static func tokenize(_ source: String) throws
-        -> [Token]
-    {
-        var tokens: [Token] = []
-        tokens.reserveCapacity(source.utf8.count / 4)
+    static func tokenize(_ template: String, options: Template.Options) throws -> [Token] {
+        var source = template
+        if source.utf8.contains(UInt8(ascii: "\r")) {
+            source = source.replacingOccurrences(of: "\r\n", with: "\n", options: .literal)
+                .replacingOccurrences(of: "\r", with: "\n", options: .literal)
+        }
+        if !options.keepTrailingNewline, source.unicodeScalars.last == "\n" {
+            source.unicodeScalars.removeLast()
+        }
+        return try tokenize(source, lstripBlocks: options.lstripBlocks, trimBlocks: options.trimBlocks)
+    }
 
+    /// Tokenizes a template source string into an array of tokens.
+    ///
+    /// - Parameters:
+    ///   - template: The Jinja template source code to tokenize
+    ///   - lstripBlocks: Whether to remove the whitespace between the start of a line and a block or comment
+    ///   - trimBlocks: Whether to remove the newline after a block or comment
+    /// - Returns: An array of tokens representing the lexical structure
+    /// - Throws: `JinjaError.lexer` if the source contains invalid syntax
+    static func tokenize(
+        _ template: String,
+        lstripBlocks: Bool = false,
+        trimBlocks: Bool = false
+    ) throws -> [Token] {
+        var tokens: [Token] = []
+        tokens.reserveCapacity(template.utf8.count / 4)
+
+        // Read code points, as Python does. A combining mark after a delimiter
+        // would otherwise join it in one character and hide it.
+        let source = template.unicodeScalars
         var position = source.startIndex
         var inTag = false
         var curlyBracketDepth = 0
+        // Whether the current position is at the start of a line,
+        // where the end of a tag that removed a newline counts too.
+        var startsLine = true
+        var textStartsLine = false
 
         // Token positions count characters from the start of the source.
         // Tokens start in order, so count only the characters since the previous token
         // instead of counting from the start for each token.
-        var offsetIndex = source.startIndex
+        var offsetIndex = template.startIndex
         var offset = 0
         func characterOffset(of index: String.Index) -> Int {
-            offset += source.distance(from: offsetIndex, to: index)
+            offset += template.distance(from: offsetIndex, to: index)
             offsetIndex = index
             return offset
         }
@@ -58,7 +92,7 @@ enum Lexer: Sendable {
                 }
             }
 
-            let (token, newPosition) = try extractToken(
+            var (token, newPosition) = try extractToken(
                 from: source,
                 at: position,
                 charPosition: characterOffset(of: position),
@@ -80,25 +114,51 @@ enum Lexer: Sendable {
                 break
             }
 
-            // `{{-`, `{%-`, and `{#-` strip the whitespace at the end of the text before them,
-            // as Jinja2 does with `str.rstrip()`.
-            if token.kind == .openExpression || token.kind == .openStatement || token.kind == .comment,
-                source[position...].dropFirst(2).first == "-",
-                let previous = tokens.last, previous.kind == .text
-            {
-                tokens.removeLast()
-                if let last = previous.value.lastIndex(where: { !isPythonWhitespace($0) }) {
-                    tokens.append(Token(kind: .text, value: previous.value[...last], position: previous.position))
+            if token.kind == .openExpression || token.kind == .openStatement || token.kind == .comment {
+                let marker = source[position...].dropFirst(2).first
+                if marker == "-" {
+                    // `{{-`, `{%-`, and `{#-` strip the whitespace at the end of the text before them,
+                    // as Jinja2 does with `str.rstrip()`.
+                    trimLastText(in: &tokens) { text in
+                        text.lastIndex { !$0.isPythonWhitespace }.map(text.index(after:)) ?? text.startIndex
+                    }
+                } else if lstripBlocks, marker != "+", token.kind != .openExpression {
+                    // Strip the line's text before the tag if it is only whitespace.
+                    trimLastText(in: &tokens) { text in
+                        let newline = text.lastIndex(of: "\n")
+                        guard newline != nil || textStartsLine else { return text.endIndex }
+                        let lineStart = newline.map(text.index(after:)) ?? text.startIndex
+                        return text[lineStart...].allSatisfy(\.isPythonWhitespace) ? lineStart : text.endIndex
+                    }
                 }
             }
 
+            if token.kind == .closeStatement || token.kind == .comment {
+                // `trim_blocks` removes one newline after `%}` and `#}`, but not after `+%}` and `+#}`.
+                // The marker after `{#` can't also be the marker before `#}`, as in `{#+#}`.
+                let contentStart =
+                    token.kind == .comment
+                    ? indexAfterMarker(in: source, at: source.index(position, offsetBy: 2)) : position
+                let marker = source[contentStart ..< newPosition].dropLast(2).last
+                let end = source[..<newPosition].suffix(2)
+                if trimBlocks, marker != "+", end.last == "}",
+                    newPosition < source.endIndex, source[newPosition] == "\n"
+                {
+                    newPosition = source.index(after: newPosition)
+                }
+            }
+
+            if token.kind == .text {
+                textStartsLine = startsLine
+            }
+            startsLine = source[position ..< newPosition].last == "\n"
+            position = newPosition
+
             if token.kind == .text, token.value.isEmpty {
-                position = newPosition
                 continue
             }
 
             tokens.append(token)
-            position = newPosition
 
             if token.kind == .eof {
                 break
@@ -112,14 +172,28 @@ enum Lexer: Sendable {
         return tokens
     }
 
+    /// Shortens the last token to end at an index if it is text, and removes it if nothing is left.
+    private static func trimLastText(
+        in tokens: inout [Token],
+        end: (Substring.UnicodeScalarView) -> String.Index
+    ) {
+        guard let last = tokens.last, last.kind == .text else { return }
+        let scalars = last.value.unicodeScalars
+        let text = scalars[..<end(scalars)]
+        tokens.removeLast()
+        if !text.isEmpty {
+            tokens.append(Token(kind: .text, value: Substring(text), position: last.position))
+        }
+    }
+
     private static func skipWhitespace(
-        in source: String,
+        in source: String.UnicodeScalarView,
         at position: String.Index
     ) -> String.Index {
         var pos = position
         while pos < source.endIndex {
             let char = source[pos]
-            if char.isWhitespace {
+            if char.isPythonWhitespace {
                 pos = source.index(after: pos)
             } else {
                 break
@@ -128,33 +202,27 @@ enum Lexer: Sendable {
         return pos
     }
 
-    /// Returns the position after the dash of `{{-`, `{%-`, or `{#-`,
-    /// or the given position if there's no dash there.
-    private static func indexAfterDash(in source: String, at position: String.Index) -> String.Index {
-        position < source.endIndex && source[position] == "-" ? source.index(after: position) : position
+    /// Returns the position after the `-` or `+` that can follow `{{`, `{%`, or `{#`,
+    /// or the given position if there's no such marker there.
+    private static func indexAfterMarker(
+        in source: String.UnicodeScalarView,
+        at position: String.Index
+    ) -> String.Index {
+        position < source.endIndex && (source[position] == "-" || source[position] == "+")
+            ? source.index(after: position) : position
     }
 
     /// Returns the position after the whitespace that `-}}`, `-%}`, or `-#}` strips,
     /// as Jinja2 does with `\s*`.
     private static func skipPythonWhitespace(
-        in source: String,
+        in source: String.UnicodeScalarView,
         at position: String.Index
     ) -> String.Index {
-        source[position...].firstIndex { !isPythonWhitespace($0) } ?? source.endIndex
-    }
-
-    /// Returns whether Python's `str.isspace()` is true for every scalar of a character.
-    ///
-    /// Python's whitespace is Unicode's `White_Space` property
-    /// and the separators U+001C through U+001F.
-    /// A character that combines whitespace with a mark, such as U+0020 U+0301,
-    /// isn't whitespace here, though Python strips its U+0020.
-    private static func isPythonWhitespace(_ char: Character) -> Bool {
-        char.unicodeScalars.allSatisfy(\.isPythonWhitespace)
+        source[position...].firstIndex { !$0.isPythonWhitespace } ?? source.endIndex
     }
 
     private static func extractToken(
-        from source: String,
+        from source: String.UnicodeScalarView,
         at position: String.Index,
         charPosition: Int,
         inTag: Bool,
@@ -171,21 +239,21 @@ enum Lexer: Sendable {
             let nextIndex = source.index(after: position)
             if nextIndex < source.endIndex {
                 let nextChar = source[nextIndex]
-                if nextChar == "{" {  // "{{" or "{{-"
-                    let endIndex = indexAfterDash(in: source, at: source.index(after: nextIndex))
+                if nextChar == "{" {  // "{{", "{{-", or "{{+"
+                    let endIndex = indexAfterMarker(in: source, at: source.index(after: nextIndex))
                     return (
                         Token(
                             kind: .openExpression,
-                            value: source[position ..< endIndex],
+                            value: Substring(source[position ..< endIndex]),
                             position: charPosition
                         ), endIndex
                     )
-                } else if nextChar == "%" {  // "{%" or "{%-"
-                    let endIndex = indexAfterDash(in: source, at: source.index(after: nextIndex))
+                } else if nextChar == "%" {  // "{%", "{%-", or "{%+"
+                    let endIndex = indexAfterMarker(in: source, at: source.index(after: nextIndex))
                     return (
                         Token(
                             kind: .openStatement,
-                            value: source[position ..< endIndex],
+                            value: Substring(source[position ..< endIndex]),
                             position: charPosition
                         ), endIndex
                     )
@@ -198,16 +266,17 @@ enum Lexer: Sendable {
         // Closing delimiters are only meaningful inside {{ ... }} / {% ... %}
         if inTag {
             // `-}}` and `-%}` also strip the whitespace after them.
-            if char == "-" {
+            // `+%}` keeps the newline after it when `trim_blocks` is on.
+            if char == "-" || char == "+" {
                 let rest = source[source.index(after: position)...]
                 let kind: Token.Kind? =
-                    rest.hasPrefix("}}") && curlyBracketDepth == 0
-                    ? .closeExpression : rest.hasPrefix("%}") ? .closeStatement : nil
+                    char == "-" && rest.starts(with: "}}".unicodeScalars) && curlyBracketDepth == 0
+                    ? .closeExpression : rest.starts(with: "%}".unicodeScalars) ? .closeStatement : nil
                 if let kind {
                     let endIndex = source.index(position, offsetBy: 3)
                     return (
-                        Token(kind: kind, value: source[position ..< endIndex], position: charPosition),
-                        skipPythonWhitespace(in: source, at: endIndex)
+                        Token(kind: kind, value: Substring(source[position ..< endIndex]), position: charPosition),
+                        char == "-" ? skipPythonWhitespace(in: source, at: endIndex) : endIndex
                     )
                 }
             }
@@ -220,7 +289,7 @@ enum Lexer: Sendable {
                     return (
                         Token(
                             kind: .closeExpression,
-                            value: source[position ..< endIndex],
+                            value: Substring(source[position ..< endIndex]),
                             position: charPosition
                         ), endIndex
                     )
@@ -233,7 +302,7 @@ enum Lexer: Sendable {
                     return (
                         Token(
                             kind: .closeStatement,
-                            value: source[position ..< endIndex],
+                            value: Substring(source[position ..< endIndex]),
                             position: charPosition
                         ), endIndex
                     )
@@ -250,7 +319,7 @@ enum Lexer: Sendable {
             return (
                 Token(
                     kind: .openParen,
-                    value: source[position ..< nextIndex],
+                    value: Substring(source[position ..< nextIndex]),
                     position: charPosition
                 ),
                 nextIndex
@@ -259,7 +328,7 @@ enum Lexer: Sendable {
             return (
                 Token(
                     kind: .closeParen,
-                    value: source[position ..< nextIndex],
+                    value: Substring(source[position ..< nextIndex]),
                     position: charPosition
                 ),
                 nextIndex
@@ -268,7 +337,7 @@ enum Lexer: Sendable {
             return (
                 Token(
                     kind: .openBracket,
-                    value: source[position ..< nextIndex],
+                    value: Substring(source[position ..< nextIndex]),
                     position: charPosition
                 ),
                 nextIndex
@@ -277,7 +346,7 @@ enum Lexer: Sendable {
             return (
                 Token(
                     kind: .closeBracket,
-                    value: source[position ..< nextIndex],
+                    value: Substring(source[position ..< nextIndex]),
                     position: charPosition
                 ), nextIndex
             )
@@ -285,7 +354,7 @@ enum Lexer: Sendable {
             return (
                 Token(
                     kind: .openBrace,
-                    value: source[position ..< nextIndex],
+                    value: Substring(source[position ..< nextIndex]),
                     position: charPosition
                 ),
                 nextIndex
@@ -294,29 +363,29 @@ enum Lexer: Sendable {
             return (
                 Token(
                     kind: .closeBrace,
-                    value: source[position ..< nextIndex],
+                    value: Substring(source[position ..< nextIndex]),
                     position: charPosition
                 ),
                 nextIndex
             )
         case ",":
             return (
-                Token(kind: .comma, value: source[position ..< nextIndex], position: charPosition),
+                Token(kind: .comma, value: Substring(source[position ..< nextIndex]), position: charPosition),
                 nextIndex
             )
         case ".":
             return (
-                Token(kind: .dot, value: source[position ..< nextIndex], position: charPosition),
+                Token(kind: .dot, value: Substring(source[position ..< nextIndex]), position: charPosition),
                 nextIndex
             )
         case ":":
             return (
-                Token(kind: .colon, value: source[position ..< nextIndex], position: charPosition),
+                Token(kind: .colon, value: Substring(source[position ..< nextIndex]), position: charPosition),
                 nextIndex
             )
         case "|":
             return (
-                Token(kind: .pipe, value: source[position ..< nextIndex], position: charPosition),
+                Token(kind: .pipe, value: Substring(source[position ..< nextIndex]), position: charPosition),
                 nextIndex
             )
         default: break
@@ -330,12 +399,12 @@ enum Lexer: Sendable {
                 endIndex = source.index(after: endIndex)
             }
             if endIndex <= source.endIndex {
-                let op = String(source[position ..< endIndex])
+                let op = String(Substring(source[position ..< endIndex]))
                 if let tokenKind = operators[op] {
                     return (
                         Token(
                             kind: tokenKind,
-                            value: source[position ..< endIndex],
+                            value: Substring(source[position ..< endIndex]),
                             position: charPosition
                         ), endIndex
                     )
@@ -349,7 +418,7 @@ enum Lexer: Sendable {
         }
 
         // Numbers
-        if char.isNumber {
+        if isDigit(char) {
             // As in Jinja2, a number right after a dot has no fraction,
             // so `foo.0.1` is `foo[0][1]`, not `foo` and `0.1`.
             let followsDot = position > source.startIndex && source[source.index(before: position)] == "."
@@ -362,7 +431,7 @@ enum Lexer: Sendable {
         }
 
         // Identifiers and keywords
-        if char.isLetter || char == "_" {
+        if char.properties.isAlphabetic || char == "_" {
             return extractIdentifierToken(from: source, at: position, charPosition: charPosition)
         }
 
@@ -372,7 +441,7 @@ enum Lexer: Sendable {
     }
 
     private static func extractTextToken(
-        from source: String,
+        from source: String.UnicodeScalarView,
         at position: String.Index,
         charPosition: Int
     ) -> (Token, String.Index) {
@@ -393,14 +462,14 @@ enum Lexer: Sendable {
             pos = nextIndex
         }
 
-        return (Token(kind: .text, value: source[startPos ..< pos], position: charPosition), pos)
+        return (Token(kind: .text, value: Substring(source[startPos ..< pos]), position: charPosition), pos)
     }
 
     private static func extractStringToken(
-        from source: String,
+        from source: String.UnicodeScalarView,
         at position: String.Index,
         charPosition: Int,
-        delimiter: Character
+        delimiter: Unicode.Scalar
     ) throws -> (Token, String.Index) {
         var pos = source.index(after: position)
         var value = ""
@@ -429,10 +498,10 @@ enum Lexer: Sendable {
                 case "\"": value += "\""
                 case "'": value += "'"
                 default:
-                    value += String(escaped)
+                    value.unicodeScalars.append(escaped)
                 }
             } else {
-                value += String(char)
+                value.unicodeScalars.append(char)
             }
 
             pos = source.index(after: pos)
@@ -441,8 +510,12 @@ enum Lexer: Sendable {
         throw JinjaError.lexer("Unclosed string at position \(charPosition)")
     }
 
+    private static func isDigit(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.properties.numericType != nil
+    }
+
     private static func extractNumberToken(
-        from source: String,
+        from source: String.UnicodeScalarView,
         at position: String.Index,
         charPosition: Int,
         allowsFraction: Bool
@@ -453,7 +526,7 @@ enum Lexer: Sendable {
 
         while pos < source.endIndex {
             let char = source[pos]
-            if char.isNumber {
+            if isDigit(char) {
                 pos = source.index(after: pos)
             } else if char == "." && allowsFraction && !hasDot {
                 hasDot = true
@@ -463,11 +536,11 @@ enum Lexer: Sendable {
             }
         }
 
-        return (Token(kind: .number, value: source[startPos ..< pos], position: charPosition), pos)
+        return (Token(kind: .number, value: Substring(source[startPos ..< pos]), position: charPosition), pos)
     }
 
     private static func extractIdentifierToken(
-        from source: String,
+        from source: String.UnicodeScalarView,
         at position: String.Index,
         charPosition: Int
     ) -> (Token, String.Index) {
@@ -476,25 +549,25 @@ enum Lexer: Sendable {
 
         while pos < source.endIndex {
             let char = source[pos]
-            if char.isLetter || char.isNumber || char == "_" {
+            if char.properties.isXIDContinue {
                 pos = source.index(after: pos)
             } else {
                 break
             }
         }
 
-        let value = String(source[startPos ..< pos])
+        let value = String(Substring(source[startPos ..< pos]))
         let tokenKind = keywords[value] ?? .identifier
-        return (Token(kind: tokenKind, value: source[startPos ..< pos], position: charPosition), pos)
+        return (Token(kind: tokenKind, value: Substring(source[startPos ..< pos]), position: charPosition), pos)
     }
 
     private static func extractCommentToken(
-        from source: String,
+        from source: String.UnicodeScalarView,
         at position: String.Index,
         charPosition: Int
     ) throws -> (Token, String.Index) {
-        // Skip the opening {# or {#-
-        var pos = indexAfterDash(in: source, at: source.index(position, offsetBy: 2))
+        // Skip the opening {#, {#-, or {#+
+        var pos = indexAfterMarker(in: source, at: source.index(position, offsetBy: 2))
         var value = ""
 
         while pos < source.endIndex {
@@ -502,11 +575,11 @@ enum Lexer: Sendable {
             let nextIndex = source.index(after: pos)
 
             // `-#}` also strips the whitespace after it.
-            if char == "-" && source[nextIndex...].hasPrefix("#}") {
+            if char == "-" || char == "+", source[nextIndex...].starts(with: "#}".unicodeScalars) {
                 let endPos = source.index(nextIndex, offsetBy: 2)
                 return (
                     Token(kind: .comment, value: value, position: charPosition),
-                    skipPythonWhitespace(in: source, at: endPos)
+                    char == "-" ? skipPythonWhitespace(in: source, at: endPos) : endPos
                 )
             }
 
@@ -515,7 +588,7 @@ enum Lexer: Sendable {
                 return (Token(kind: .comment, value: value, position: charPosition), endPos)
             }
 
-            value += String(char)
+            value.unicodeScalars.append(char)
             pos = nextIndex
         }
 
