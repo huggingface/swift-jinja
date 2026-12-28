@@ -67,4 +67,51 @@ struct NumberFormatTests {
     func numberFormats(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let percentOperatorCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ '%s' % 1 }}|{{ '%s %s' % (1, 'a') }}|{{ '%s' % [1, 2] }}|{{ '%s' % (1,) }}|{{ '%s' % true }}|{{ '%s%%' % none }}",
+            output: "1|1 a|[1, 2]|1|True|None%"
+        ),
+        Jinja2Case(
+            template: "{{ '%(a)s' % {'a': 1} }}|{{ '%s' % {'a': 1} }}|{{ '%s %(a)s' % {'a': 1, 'b': 2} }}",
+            output: "1|{'a': 1}|{'a': 1, 'b': 2} 1"
+        ),
+        Jinja2Case(
+            template:
+                "{{ 'a' % {} }}{{ 'b' % {'b': 1} }}{{ 'c' % [1] }}{{ 'd' % () }}{{ 'e' % missing }}{{ '%s' % missing }}",
+            output: "abcde"
+        ),
+        Jinja2Case(
+            template:
+                "{{ x % 3 }}|{{ '%*d' % (3, 4) }}|{{ '%d' % 1.5 }}|{{ '<%s>' % 'a'|upper ~ 'b' }}|{{ '%s' % namespace(a=1) }}",
+            context: #"{"x":"%05d"}"#,
+            output: "00003|  4|1|<A>b|<Namespace {'a': 1}>"
+        ),
+    ]
+
+    @Test("% formats a string", arguments: percentOperatorCases)
+    func percentOperator(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    @Test(
+        "% refuses values that don't fit the format",
+        arguments: [
+            "{{ 'a' % 1 }}",
+            "{{ 'a' % none }}",
+            "{{ '%s' % () }}",
+            "{{ '%s' % (1, 2) }}",
+            "{{ '%s %s' % [1, 2] }}",
+            "{{ '%(a)s' % 'x' }}",
+            "{{ '%(a)s' % [1] }}",
+            "{{ '%(a)s' % {'b': 1} }}",
+            "{{ 'a' % namespace(a=1) }}",
+            "{{ 1 % 'a' }}",
+        ]
+    )
+    func refusedPercentOperator(_ template: String) {
+        #expect(throws: JinjaError.self) { try Template(template).render(["x": .null]) }
+    }
 }

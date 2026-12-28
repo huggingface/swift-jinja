@@ -483,15 +483,12 @@ private func pythonFormat(_ value: Value, spec: String) throws -> String {
 /// - Parameters:
 ///   - string: The format string.
 ///   - args: The values for the conversions, in order.
-///   - kwargs: The values for conversions with a key, such as `%(name)s`.
-///     If this isn't empty, Python takes the whole dictionary as the only value of the others.
-func pythonPercentFormat(string: String, args: [Value], kwargs: OrderedDictionary<String, Value>) throws -> String {
+///   - mapping: The value to the right of the operator, unless it is a tuple.
+///     A conversion with a key, such as `%(name)s`, looks up the key in this value.
+func pythonPercentFormat(string: String, args: [Value], mapping: Value? = nil) throws -> String {
     var scalars = Array(string.unicodeScalars)[...]
     var result = String.UnicodeScalarView()
-    let mapping = Value.object(
-        OrderedDictionary(uniqueKeysWithValues: kwargs.map { (ObjectKey.string($0.key), $0.value) })
-    )
-    var remaining = (kwargs.isEmpty ? args : [mapping])[...]
+    var remaining = args[...]
 
     func nextValue() throws -> Value {
         guard let value = remaining.popFirst() else {
@@ -535,7 +532,7 @@ func pythonPercentFormat(string: String, args: [Value], kwargs: OrderedDictionar
                 name.append(scalar)
             }
             guard depth == 0 else { throw JinjaError.runtime("incomplete format key") }
-            guard !kwargs.isEmpty else { throw JinjaError.runtime("format requires a mapping") }
+            guard mapping != nil else { throw JinjaError.runtime("format requires a mapping") }
             key = String(name)
         }
 
@@ -572,7 +569,9 @@ func pythonPercentFormat(string: String, args: [Value], kwargs: OrderedDictionar
 
         let value: Value
         if let key {
-            guard let named = kwargs[key] else { throw JinjaError.runtime("format is missing the key '\(key)'") }
+            guard case let .object(items) = mapping, let named = items[.string(key)] else {
+                throw JinjaError.runtime("format is missing the key '\(key)'")
+            }
             value = named
             // A conversion with a key uses the dictionary.
             remaining = []
@@ -641,9 +640,18 @@ func pythonPercentFormat(string: String, args: [Value], kwargs: OrderedDictionar
         result.append(text: piece)
     }
 
-    // Python ignores a dictionary that no conversion uses.
-    guard remaining.isEmpty || !kwargs.isEmpty else {
+    guard remaining.isEmpty || ignoresUnused(mapping) else {
         throw JinjaError.runtime("not all arguments converted during string formatting")
     }
     return String(result)
+}
+
+/// Whether Python ignores a value that no conversion uses,
+/// which it does for a value that has items and isn't a string or tuple.
+private func ignoresUnused(_ value: Value?) -> Bool {
+    switch value {
+    case .array, .undefined: return true
+    case let .object(object): return Namespace.get(object) == nil
+    default: return false
+    }
 }

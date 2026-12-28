@@ -738,14 +738,13 @@ public enum Filters {
             throw JinjaError.runtime("can't handle positional and keyword arguments at the same time")
         }
         // Keep the order of the call's keyword arguments, which `%s` can print.
-        let arguments = Globals.inCallOrder(kwargs, env)
-        return .string(
-            try pythonPercentFormat(
-                string: softString(args.first),
-                args: formatArgs,
-                kwargs: OrderedDictionary(uniqueKeysWithValues: arguments)
-            )
-        )
+        let arguments = Globals.inCallOrder(kwargs, env).map { (ObjectKey.string($0.key), $0.value) }
+        let string = softString(args.first)
+        guard !arguments.isEmpty else {
+            return .string(try pythonPercentFormat(string: string, args: formatArgs))
+        }
+        let mapping = Value.object(OrderedDictionary(uniqueKeysWithValues: arguments))
+        return .string(try pythonPercentFormat(string: string, args: [mapping], mapping: mapping))
     }
 
     /// Wraps text to a specified width.

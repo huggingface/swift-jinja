@@ -349,6 +349,8 @@ public enum Value: Sendable {
             return .double(try floorDivision(Double(a), b).remainder)
         case let (.double(a), .int(b)):
             return .double(try floorDivision(a, Double(b)).remainder)
+        case (.string(let format), _):
+            return .string(try pythonPercentFormat(string: format, args: [other], mapping: other))
         default:
             throw JinjaError.runtime("Modulo operation requires numbers (\(self) and \(other))")
         }

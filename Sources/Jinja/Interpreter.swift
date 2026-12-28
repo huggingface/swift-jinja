@@ -357,6 +357,13 @@ enum Interpreter {
                 return leftValue.isTruthy ? leftValue : try evaluateExpression(right, env: env)
             default:
                 let rightValue = try evaluateExpression(right, env: env)
+                // A tuple holds a value for each conversion of a format string.
+                // A variable can't, because a tuple becomes an array.
+                if op == .modulo, case let .string(format) = leftValue, case .tuple = right,
+                    case let .array(values) = rightValue
+                {
+                    return .string(try pythonPercentFormat(string: format, args: values))
+                }
                 return try evaluateBinaryValues(op, leftValue, rightValue)
             }
 
