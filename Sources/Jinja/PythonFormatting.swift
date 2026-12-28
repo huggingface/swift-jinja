@@ -129,10 +129,11 @@ private func pythonFormat(
             }
             value = args[position]
         } else {
-            guard let keywordValue = kwargs[name] else {
+            // A Swift dictionary also finds a canonically equivalent key.
+            guard let position = kwargs.index(forKey: name), kwargs[position].key.isPythonEqual(to: name) else {
                 throw JinjaError.runtime("format() is missing keyword argument '\(name)'")
             }
-            value = keywordValue
+            value = kwargs[position].value
         }
 
         // Python would show a function's memory address, which can't match.

@@ -216,4 +216,37 @@ struct CodePointTests {
         #expect(Set(picks) == ["e", "\u{301}"])
         #expect(try Template("{{ ''|random is defined }}").render([:]) == "False")
     }
+
+    static let keywordNamesCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ dict(e\u{301}=7) }}|{{ dict(e\u{301}=7).\u{E9} }}|{{ dict(e\u{301}=7).e\u{301} }}",
+            output: "{'\u{E9}': 7}|7|"
+        ),
+        Jinja2Case(template: "{{ namespace(e\u{301}=7).\u{E9} }}|{{ dict(\u{FB01}=7) }}", output: "7|{'fi': 7}"),
+        Jinja2Case(
+            template: "{{ '{\u{E9}}'.format(e\u{301}=7) }}|{{ '%(\u{E9})s'|format(e\u{301}=7) }}",
+            output: "7|7"
+        ),
+        Jinja2Case(
+            template: "{% macro m(\u{E9}) %}{{ \u{E9} }}{% endmacro %}{{ m(e\u{301}=7) }}{{ m(\u{E9}=8) }}",
+            output: "78"
+        ),
+    ]
+
+    @Test("the name of a keyword argument is in the form NFKC", arguments: keywordNamesCases)
+    func keywordNames(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    @Test(
+        "a keyword argument in the form NFKC doesn't match another form",
+        arguments: [
+            "{{ '{e\u{301}}'.format(e\u{301}=7) }}", "{{ '{e\u{301}}'.format(\u{E9}=7) }}",
+            "{{ dict(e\u{301}=7, \u{E9}=8) }}",
+            "{{ dict(\u{FB01}=7, fi=8) }}",
+        ]
+    )
+    func refusedKeywordNames(_ template: String) {
+        #expect(throws: JinjaError.self) { try Template(template).render([:]) }
+    }
 }
