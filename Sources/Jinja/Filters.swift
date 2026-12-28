@@ -422,6 +422,8 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
+        try refuseKeywords(["context", "value"], in: kwargs)
+
         guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
@@ -461,6 +463,14 @@ public enum Filters {
         throw JinjaError.runtime("map requires a filter argument")
     }
 
+    /// Throws if a keyword argument has the name of one of the filter's own parameters,
+    /// for a filter that accepts any other name.
+    private static func refuseKeywords(_ names: [String], in kwargs: [String: Value]) throws {
+        if let name = names.first(where: { kwargs[$0] != nil }) {
+            throw JinjaError.runtime("Got multiple values for argument '\(name)'")
+        }
+    }
+
     /// Keeps the items for which a test gives `keeping`, or whose truth is `keeping` without a test.
     ///
     /// The arguments after the test's name, positional and keyword, are the test's.
@@ -471,6 +481,8 @@ public enum Filters {
         byAttribute: Bool,
         keeping: Bool
     ) throws -> Value {
+        try refuseKeywords(["context", "value"], in: kwargs)
+
         // Jinja2 doesn't read the arguments when there is nothing to test.
         guard let value = args.first, let items = try iterableItems(value), !items.isEmpty else {
             return .array([])
@@ -733,6 +745,8 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
+        try refuseKeywords(["value"], in: kwargs)
+
         let formatArgs = Array(args.dropFirst())
         guard formatArgs.isEmpty || kwargs.isEmpty else {
             throw JinjaError.runtime("can't handle positional and keyword arguments at the same time")

@@ -148,6 +148,22 @@ struct NumberFormatTests {
         try c.check()
     }
 
+    @Test(
+        "a keyword argument can't repeat a filter's own parameter",
+        arguments: [
+            "{{ '%(value)s'|format(value=42) }}",
+            "{{ []|map('upper', value=1)|list }}",
+            "{{ []|map(attribute='a', context=1)|list }}",
+            "{{ []|select(value=1)|list }}",
+            "{{ []|reject('odd', context=1)|list }}",
+            "{{ []|selectattr('a', value=1)|list }}",
+            "{{ []|rejectattr('a', context=1)|list }}",
+        ]
+    )
+    func repeatedParameter(_ template: String) {
+        #expect(throws: JinjaError.self) { try Template(template).render([:]) }
+    }
+
     /// A string that is copied for each field takes minutes here.
     @Test("many replacement fields take linear time", .timeLimit(.minutes(1)))
     func manyFields() throws {
