@@ -500,7 +500,7 @@ public enum Value: Sendable {
             return str.contains(substr)
         case let .object(dict):
             try Namespace.requireMapping(dict)
-            guard let key = ObjectKey(self) else { return false }
+            guard let key = ObjectKey(equalTo: self) else { return false }
             return dict.keys.contains(key)
 
         default:
@@ -929,6 +929,18 @@ public enum ObjectKey: Hashable, Sendable {
             self = .int(boolean ? 1 : 0)
         default:
             return nil
+        }
+    }
+
+    /// Creates the key that equals a value, to find it in a dictionary.
+    ///
+    /// In Python, `1.0` finds the key `1`, because the two are equal.
+    init?(equalTo value: Value) {
+        if case let .double(double) = value {
+            guard let int = Int(exactly: double) else { return nil }
+            self = .int(int)
+        } else {
+            self.init(value)
         }
     }
 

@@ -924,11 +924,9 @@ enum Interpreter {
             }
             return arr[safeIndex]
 
-        case let (.object(obj), .string(key)):
-            return (Namespace.get(obj)?.attributes ?? obj)[.string(key)] ?? .undefined
-
-        case let (.object(obj), .int(key)):
-            return (Namespace.get(obj)?.attributes ?? obj)[.int(key)] ?? .undefined
+        case let (.object(obj), key):
+            guard let key = ObjectKey(equalTo: key) else { return .undefined }
+            return (Namespace.get(obj)?.attributes ?? obj)[key] ?? .undefined
 
         case let (.string(str), .int(index)):
             let safeIndex = index < 0 ? str.count + index : index

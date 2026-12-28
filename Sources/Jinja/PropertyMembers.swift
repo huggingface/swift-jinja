@@ -339,7 +339,7 @@ enum PropertyMembers {
                 }
 
                 let defaultValue = arguments["default"] ?? .null
-                guard let key = ObjectKey(keyValue) else {
+                guard let key = ObjectKey(equalTo: keyValue) else {
                     return defaultValue
                 }
                 return obj[key] ?? defaultValue
