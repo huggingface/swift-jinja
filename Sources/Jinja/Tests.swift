@@ -253,7 +253,7 @@ public enum Tests {
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
-            return try a.compare(to: b) > 0
+            return try a.isOrdered(with: b) { $0 > 0 }
         } catch {
             return false
         }
@@ -273,7 +273,7 @@ public enum Tests {
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
-            return try a.compare(to: b) >= 0
+            return try a.isOrdered(with: b) { $0 >= 0 }
         } catch {
             return false
         }
@@ -293,7 +293,7 @@ public enum Tests {
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
-            return try a.compare(to: b) < 0
+            return try a.isOrdered(with: b) { $0 < 0 }
         } catch {
             return false
         }
@@ -313,7 +313,7 @@ public enum Tests {
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
         do {
-            return try a.compare(to: b) <= 0
+            return try a.isOrdered(with: b) { $0 <= 0 }
         } catch {
             return false
         }

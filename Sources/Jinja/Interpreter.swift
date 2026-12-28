@@ -869,13 +869,13 @@ enum Interpreter {
         case .notEqual:
             return .boolean(!left.isEquivalent(to: right))
         case .less:
-            return .boolean(try left.compare(to: right) < 0)
+            return .boolean(try left.isOrdered(with: right) { $0 < 0 })
         case .lessEqual:
-            return .boolean(try left.compare(to: right) <= 0)
+            return .boolean(try left.isOrdered(with: right) { $0 <= 0 })
         case .greater:
-            return .boolean(try left.compare(to: right) > 0)
+            return .boolean(try left.isOrdered(with: right) { $0 > 0 })
         case .greaterEqual:
-            return .boolean(try left.compare(to: right) >= 0)
+            return .boolean(try left.isOrdered(with: right) { $0 >= 0 })
         case .and:
             return left.isTruthy ? right : left
         case .or:

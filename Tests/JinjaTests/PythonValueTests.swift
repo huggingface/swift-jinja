@@ -189,4 +189,18 @@ struct PythonValueTests {
     func undefinedIdentity(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let nanOrderCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{% set n = s|float %}{{ 0 >= n }}{{ n <= n }}{{ n < 1 }}{{ n is ge(0) }}{{ n is le(n) }}{{ 1 is gt n }}{{ n == n }}",
+            context: #"{"s": "nan"}"#,
+            output: "FalseFalseFalseFalseFalseFalseFalse"
+        )
+    ]
+
+    @Test("NaN has no order", arguments: nanOrderCases)
+    func nanOrder(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

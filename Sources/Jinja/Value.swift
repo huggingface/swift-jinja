@@ -422,29 +422,41 @@ public enum Value: Sendable {
     ///
     /// Two `none` or two undefined values have no order, so comparing them throws,
     /// but they are equal as items of two lists.
+    /// A NaN has no order either, and compares as equal here.
     /// - Parameters:
     ///   - other: The value to compare the current value to
     /// - Throws: `JinjaError.runtime` if the values cannot be compared
     public func compare(to other: Value) throws -> Int {
+        try order(relativeTo: other) ?? 0
+    }
+
+    /// Whether the order of this value and another satisfies a condition on ``compare(to:)``,
+    /// which is false if a NaN decides the order, as in Python.
+    func isOrdered(with other: Value, _ condition: (Int) -> Bool) throws -> Bool {
+        try order(relativeTo: other).map(condition) ?? false
+    }
+
+    /// The result of ``compare(to:)``, or `nil` if a NaN decides it.
+    private func order(relativeTo other: Value) throws -> Int? {
         switch (self, other) {
         case let (.int(a), .int(b)):
             return a < b ? -1 : a > b ? 1 : 0
         case let (.double(a), .double(b)):
-            return a < b ? -1 : a > b ? 1 : 0
+            return a < b ? -1 : a > b ? 1 : a == b ? 0 : nil
         case let (.int(a), .double(b)):
             return Self.compareExactly(a, b)
         case let (.double(a), .int(b)):
-            return -Self.compareExactly(b, a)
+            return Self.compareExactly(b, a).map { -$0 }
         case let (.string(a), .string(b)):
             return a < b ? -1 : a > b ? 1 : 0
         case (.boolean, .boolean), (.boolean, .int), (.boolean, .double),
             (.int, .boolean), (.double, .boolean):
             // Python orders booleans as the integers 0 and 1.
-            return try booleanAsInt.compare(to: other.booleanAsInt)
+            return try booleanAsInt.order(relativeTo: other.booleanAsInt)
         case let (.array(a), .array(b)):
             // Python compares lists by their first items that aren't equal, or else by length.
             for (left, right) in zip(a, b) where !left.isEquivalent(to: right) {
-                return try left.compare(to: right)
+                return try left.order(relativeTo: right)
             }
             return a.count < b.count ? -1 : a.count > b.count ? 1 : 0
         default:
@@ -459,9 +471,9 @@ public enum Value: Sendable {
     /// Converting a large integer to a double can round it to an adjacent value,
     /// so this compares the integer with the double's integral part instead,
     /// and then with its fractional part.
-    /// A NaN compares as equal, as it does in the other numeric cases.
-    private static func compareExactly(_ a: Int, _ b: Double) -> Int {
-        if b.isNaN { return 0 }
+    /// The result is `nil` for NaN, which has no order.
+    private static func compareExactly(_ a: Int, _ b: Double) -> Int? {
+        if b.isNaN { return nil }
         // Double(Int.max) is 2^63, the first double above every Int.
         if b >= Double(Int.max) { return -1 }
         if b < Double(Int.min) { return 1 }
