@@ -9,7 +9,11 @@ struct PythonValueTests {
         Jinja2Case(
             template: "{{ 1 ~ 2 }}{{ none ~ true }}{{ [1] ~ {'a': 1.0} }}{{ missing ~ 1 }}",
             output: "12NoneTrue[1]{'a': 1.0}1"
-        )
+        ),
+        Jinja2Case(
+            template: "{{ 1 ~ 2 + '3' }}{{ '0' + 1 ~ 2 }}",
+            output: "123012"
+        ),
     ]
 
     @Test("~ joins the strings of any two values", arguments: concatenationCases)
@@ -48,6 +52,15 @@ struct PythonValueTests {
             context: #"{"a": 9007199254740993, "b": 9223372036854775807}"#,
             output: "0.0009765625|1023.9999999999997|-1.0|0.00012207031249999999"
         ),
+        Jinja2Case(
+            template: "{{ 0 / -9007199254740993 }}|{{ 0 / 9007199254740993 }}|{{ false / -9007199254740993 }}",
+            output: "-0.0|0.0|-0.0"
+        ),
+        Jinja2Case(
+            template: "{{ n ** 2 }}|{{ 0.0 ** -n }}|{{ 2.0 ** n }}|{{ 0.0 ** 0 }}|{{ 2 ** -1 }}",
+            context: #"{"n": 1e999}"#,
+            output: "inf|inf|inf|1.0|0.5"
+        ),
     ]
 
     @Test("Arithmetic with booleans, lists, floats, and large integers", arguments: arithmeticCases)
@@ -59,8 +72,7 @@ struct PythonValueTests {
         Jinja2Case(
             template: "{{ 7.5 // 2 }}|{{ -7.5 // 2 }}|{{ 7 // -2.0 }}|{{ 1.0 // 3 }}|{{ -0.0 // 1 }}|{{ 0.3 // 0.1 }}",
             output: "3.0|-4.0|-4.0|0.0|-0.0|2.0"
-        ),
-        Jinja2Case(template: "{{ l * 9000000000000000000 if false else 1 }}", output: "1"),
+        )
     ]
 
     @Test("Floor division of floats", arguments: floorDivisionCases)
@@ -147,13 +159,9 @@ struct PythonValueTests {
 
     static let unpackingCases: [Jinja2Case] = [
         Jinja2Case(
-            template: "{{ 5[1:] is undefined }}{{ {'a':1}[1:] is undefined }}{{ none[::2] is undefined }}",
-            output: "TrueTrueTrue"
-        ),
-        Jinja2Case(
             template:
-                "{{ [1,2,3,4][-1:0:-1] }}{{ [1,2,3][5:-9:-2] }}{{ 'abc'[::-1] }}{{ [1,2,3][true:] }}{{ [1,2,3]['a':] is undefined }}{{ [1,2,3][1.0:] is undefined }}",
-            output: "[4, 3, 2][3, 1]cba[2, 3]TrueTrue"
+                "{{ [1,2,3,4][-1:0:-1] }}{{ [1,2,3][5:-9:-2] }}{{ 'abc'[::-1] }}{{ [1,2,3][true:] }}",
+            output: "[4, 3, 2][3, 1]cba[2, 3]"
         ),
         Jinja2Case(
             template:
@@ -170,10 +178,46 @@ struct PythonValueTests {
                 "{% for a, b in ['xy', {'k': 1, 'l': 2}, [3, 4]] %}{{ a }}{{ b }}{% endfor %}{% set c, d = 'zw' %}{{ d }}",
             output: "xykl34w"
         ),
+        Jinja2Case(
+            template: "{{ items[a:b:c] }}{{ items[t:] }}{{ items[:b] }}{{ text[a::c] }}",
+            context: #"{"items": [1, 2, 3], "text": "abc", "a": 2, "b": null, "c": -1, "t": true}"#,
+            output: "[3, 2, 1][2, 3][1, 2, 3]cba"
+        ),
+        Jinja2Case(
+            template:
+                "{% set a, b = {'grouper': 1, 'list': 2} %}{{ a }}-{{ b }}{% for a, b in [group] %}|{{ a }}-{{ b }}{% endfor %}",
+            context: #"{"group": {"grouper": "name", "list": 2}}"#,
+            output: "grouper-list|grouper-list"
+        ),
+        Jinja2Case(
+            template:
+                "{% set groups = [{'a': 1}, {'a': 2}]|groupby('a')|list %}{% for g in groups %}{% set a, b = g %}{{ a }}{{ b }}{{ g.grouper }}{% endfor %}",
+            output: "1[{'a': 1}]12[{'a': 2}]2"
+        ),
     ]
 
     @Test("Slices, and unpacking of groups and strings", arguments: unpackingCases)
     func unpacking(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    static let dictionaryKeyCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ {1: 'a'}[x // 2] }}{{ {1: 'a'}[true] }}{{ {1: 'a'}.get(x // 2) }}{{ {1: 'a'}[1.5] is undefined }}",
+            context: #"{"x": 2.0}"#,
+            output: "aaaTrue"
+        ),
+        Jinja2Case(
+            template:
+                "{{ x / 2 in {1: 'a'} }}{{ (x // 2) is in {1: 'a'} }}{{ true in {1: 'a'} }}{{ 1.5 in {1: 'a'} }}{{ '1e30'|float in {1: 'a'} }}",
+            context: #"{"x": 2.0}"#,
+            output: "TrueTrueTrueFalseFalse"
+        ),
+    ]
+
+    @Test("Numbers that equal a dictionary key find it", arguments: dictionaryKeyCases)
+    func dictionaryKey(_ c: Jinja2Case) throws {
         try c.check()
     }
 
@@ -185,7 +229,7 @@ struct PythonValueTests {
         )
     ]
 
-    @Test("undefined values are never the same object", arguments: undefinedIdentityCases)
+    @Test("Two undefined names are not the same object", arguments: undefinedIdentityCases)
     func undefinedIdentity(_ c: Jinja2Case) throws {
         try c.check()
     }
@@ -196,7 +240,19 @@ struct PythonValueTests {
                 "{% set n = s|float %}{{ 0 >= n }}{{ n <= n }}{{ n < 1 }}{{ n is ge(0) }}{{ n is le(n) }}{{ 1 is gt n }}{{ n == n }}",
             context: #"{"s": "nan"}"#,
             output: "FalseFalseFalseFalseFalseFalseFalse"
-        )
+        ),
+        Jinja2Case(
+            template:
+                "{% set n = s|float %}{{ [n] is le([1]) }}{{ [n] <= [1] }}{{ [n] >= [1] }}{{ [1] is ge([n]) }}{{ [[n]] <= [[1]] }}{{ [0, 1] <= [0, n] }}{{ [1, n] < [2, 1] }}",
+            context: #"{"s": "nan"}"#,
+            output: "FalseFalseFalseFalseFalseFalseTrue"
+        ),
+        Jinja2Case(
+            template:
+                "{% set n = s|float %}{{ n is sameas n }}{{ n is in [n] }}{{ n in [n] }}{{ n is sameas 1.0 }}{{ n is in [1.0] }}{{ [1, n]|select('in', [n])|list }}",
+            context: #"{"s": "nan"}"#,
+            output: "TrueTrueTrueFalseFalse[nan]"
+        ),
     ]
 
     @Test("NaN has no order", arguments: nanOrderCases)
@@ -243,5 +299,36 @@ struct PythonValueTests {
     )
     func refusedNoneMembership(_ template: String) {
         #expect(throws: JinjaError.self) { try Template(template).render(["x": .null]) }
+    }
+
+    @Test(
+        "Values and bounds that Python refuses in a slice throw",
+        arguments: [
+            "{{ none_[1:] }}", "{{ dict_[1:] }}", "{{ int_[1:] }}", "{{ float_[1:] }}", "{{ true_[1:] }}",
+            "{{ missing[1:] }}", "{{ missing[missing:] }}", "{{ int_[1:] is undefined }}",
+            "{{ list_[:float_] }}", "{{ list_[missing:] }}", "{{ list_[string_:] }}", "{{ string_[float_:] }}",
+            "{{ list_[float_::0] }}", "{{ list_[::0] }}",
+        ]
+    )
+    func refusedSlice(_ template: String) {
+        let context: Context = [
+            "none_": .null, "dict_": ["a": 1], "int_": 5, "float_": 1.5, "true_": true,
+            "list_": [1, 2], "string_": "ab",
+        ]
+        #expect(throws: JinjaError.self) { try Template(template).render(context) }
+    }
+
+    @Test(
+        "Arithmetic that Python refuses throws",
+        arguments: [
+            "{{ 0 ** -1 }}", "{{ 0.0 ** -1 }}", "{{ false ** -1 }}", "{{ 0 ** -true }}", "{{ 0 ** -0.5 }}",
+            "{{ 2.0 ** 1024 }}", "{{ 2 ** 1024.0 }}",
+            "{{ 1 ~ 2 + 3 }}", "{{ a ~ a + 3 }}", "{{ 3 + 1 ~ 2 }}", "{{ (1 ~ 2) + 3 }}", "{{ 1 ~ 2 ~ 3 + [4] }}",
+            "{{ 1 ~ 2 + '3' + 4 }}",
+            "{{ [1, 2] * 9000000000000000000 }}",
+        ]
+    )
+    func refusedArithmetic(_ template: String) {
+        #expect(throws: JinjaError.self) { try Template(template).render(["a": 1]) }
     }
 }
