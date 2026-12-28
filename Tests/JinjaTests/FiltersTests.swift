@@ -2222,11 +2222,14 @@ struct FiltersTests {
     @Test("attr filter with attribute")
     func attrFilterWithAttribute() throws {
         let result = try Filters.attr(
-            [.object(["name": .string("test")]), .string("name")],
+            [Namespace(attributes: ["name": .string("test")]).value, .string("name")],
             kwargs: [:],
             env: env
         )
         #expect(result == .string("test"))
+        // Like Python's `getattr`, the filter doesn't read a dictionary's keys.
+        let key = try Filters.attr([.object(["name": .string("test")]), .string("name")], env: env)
+        #expect(key == .undefined)
     }
 
     @Test("dictsort filter with non-object")

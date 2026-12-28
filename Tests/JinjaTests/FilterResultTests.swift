@@ -107,4 +107,24 @@ struct FilterResultTests {
     func truncation(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let undefinedInputCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ missing|first }}{{ missing|last }}{{ missing|join('a') }}{{ missing|list }}{{ missing|slice(2)|list }}{{ missing|sort }}{{ ''['x']|first }}",
+            output: "[][[], []][]"
+        ),
+        Jinja2Case(template: "{{ {'b': 1, 'a': 2}|reverse|list }}{{ missing|reverse|list }}", output: "['a', 'b'][]"),
+        Jinja2Case(
+            template:
+                "{{ [1, 'a']|safe|length }}{{ (5|safe) == '5' }}{{ (missing|safe) is string }}{{ ''.join([0|safe]) }}",
+            output: "8TrueTrue0"
+        ),
+        Jinja2Case(template: "{{ {'a': 1}|attr('a') is undefined }}{{ ({'a': 1}|attr('get'))('a') }}", output: "True1"),
+    ]
+
+    @Test("Filters of undefined values, mappings, and safe", arguments: undefinedInputCases)
+    func undefinedInput(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

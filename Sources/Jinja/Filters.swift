@@ -150,16 +150,10 @@ public enum Filters {
             defaults: [:]
         )
 
-        switch value {
-        case let .array(arr):
-            return arr.first ?? .undefined
-        case let .string(str):
-            return str.first.map { .string(String($0)) } ?? .undefined
-        case .object:
-            return try iterableItems(value)?.first ?? .undefined
-        default:
-            throw JinjaError.runtime("first filter requires array or string")
+        guard let items = try iterableItems(value) else {
+            throw JinjaError.runtime("first filter requires an iterable value")
         }
+        return items.first ?? .undefined
     }
 
     /// Returns the last item from an array.
@@ -179,16 +173,10 @@ public enum Filters {
             defaults: [:]
         )
 
-        switch value {
-        case let .array(arr):
-            return arr.last ?? .undefined
-        case let .string(str):
-            return str.last.map { .string(String($0)) } ?? .undefined
-        case .object:
-            return try iterableItems(value)?.last ?? .undefined
-        default:
-            throw JinjaError.runtime("last filter requires array or string")
+        guard let items = try iterableItems(value) else {
+            throw JinjaError.runtime("last filter requires an iterable value")
         }
+        return items.last ?? .undefined
     }
 
     /// The items Jinja2 iterates over: an array's elements, a string's characters,
@@ -202,6 +190,9 @@ public enum Filters {
         case let .object(dict):
             try Namespace.requireMapping(dict)
             return dict.keys.map(Value.init)
+        case .undefined:
+            // Jinja2's `Undefined` iterates as an empty sequence.
+            return []
         default:
             return nil
         }
@@ -257,14 +248,13 @@ public enum Filters {
             defaults: [:]
         )
 
-        switch value {
-        case let .array(arr):
-            return .array(arr.reversed())
-        case let .string(str):
+        if case let .string(str) = value {
             return .string(String(str.reversed()))
-        default:
-            throw JinjaError.runtime("reverse filter requires array or string")
         }
+        guard let items = try iterableItems(value) else {
+            throw JinjaError.runtime("reverse filter requires an iterable value")
+        }
+        return .array(items.reversed())
     }
 
     /// Sorts an array.
@@ -620,6 +610,10 @@ public enum Filters {
             throw JinjaError.runtime("attr filter requires attribute parameter")
         }
 
+        // Like Python's `getattr`, find a dictionary's methods, but not its keys.
+        if case let .object(object) = obj, Namespace.get(object) == nil {
+            guard ["items", "get", "keys", "values"].contains(attribute) else { return .undefined }
+        }
         return try PropertyMembers.evaluate(obj, attribute)
     }
 
@@ -731,7 +725,8 @@ public enum Filters {
             defaults: [:]
         )
 
-        return args.first ?? .string("")
+        // Like Jinja2's `Markup(value)`, the result is always a string.
+        return .string(softString(args.first))
     }
 
     /// Strips HTML tags from a string.
@@ -2107,6 +2102,13 @@ private func namespaceSortComponent(_ entry: Value, at position: Int) throws -> 
 /// (`Value.description`).
 /// String filters call this instead of requiring a `.string` case,
 /// so expressions like `value['type'] | upper` succeed when the value is missing.
+///
+/// - Parameter value: The value to convert, or `nil` to treat as undefined.
+/// - Returns: A string suitable for string filters that accept non-string input.
+private func softString(_ value: Value?) -> String {
+    (value ?? .undefined).description
+}
+
 /// Quotes a string as Jinja2's `url_quote` does.
 ///
 /// - Parameter isForQuery: Whether to quote `/` and to write a space as `+`.
@@ -2127,13 +2129,6 @@ private func urlQuote(_ string: String, forQuery isForQuery: Bool = false) -> St
         }
     }
     return result
-}
-
-///
-/// - Parameter value: The value to convert, or `nil` to treat as undefined.
-/// - Returns: A string suitable for string filters that accept non-string input.
-private func softString(_ value: Value?) -> String {
-    (value ?? .undefined).description
 }
 
 /// Escapes HTML special characters in a string.
