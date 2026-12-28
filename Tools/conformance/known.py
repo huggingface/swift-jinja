@@ -50,6 +50,7 @@ STANDINS = {
     "nan": "every NaN is the same value for sameas and `in`",
     "complex": "a power that is a complex number is NaN",
     "bigint": "an integer is outside the range of Int",
+    "fraction": "a filter refuses a float as a length, or doesn't check a float that it doesn't use",
     "group": "a dictionary with exactly the keys `grouper` and `list` unpacks as a groupby group",
     "key-undefined": "a dictionary leaves out an entry with an undefined key",
     "key-none": "a dictionary leaves out an entry with the key none",
@@ -67,6 +68,7 @@ STANDINS = {
     "items": "the items filter gives nothing for a value that isn't a mapping",
     "unique": "the unique filter takes lists and dictionaries",
     "round": "the round filter ignores a precision that isn't an integer",
+    "test-keywords": "a test after `is` ignores its keyword arguments",
     "loopctl-outside": "`break` and `continue` outside a loop",
     "condexpr-in-tag": "`{% if a if b %}`, an inline if without parentheses in a statement",
 }
@@ -84,6 +86,8 @@ LENIENCIES = [
      r"|TypeError: must be real number, not "
      r"|TypeError: unsupported operand type\(s\) for \+=: "
      r"|ValueError: could not convert string to float: "),
+    ("fraction", "a filter refuses a float as a length, or doesn't check a float that it doesn't use",
+     r"TypeError: object of type 'float' has no len\(\)|AttributeError: 'float' object has no attribute 'split'"),
     ("unused-caller", "a `call` block calls a macro that doesn't use `caller`",
      r"TypeError: macro '\w+' was invoked with two values for the special caller argument"),
     ("ns-attr", "`set x.attr` on a value that isn't a namespace",
@@ -102,6 +106,7 @@ SAME_ERRORS = [
     (r"TypeError: an object can't be a key", r'JinjaError: runtime\("Object key can\\*\'t be an object'),
     (r"TypeError: ('\w+' object is not subscriptable|slice indices must be integers)|KeyError: slice\(",
      r'JinjaError: runtime\("Slice (requires|bounds)'),
+    (r"TypeError: a fraction can't limit a link", r'JinjaError: runtime\("urlize filter requires an integer'),
     (r"TypeError: object of type '\w+' has no len\(\)", r'JinjaError: runtime\("length filter requires'),
     (r"TypeError: '[<>]=?' not supported between instances of",
      r'JinjaError: runtime\("Cannot compare values of different types'),

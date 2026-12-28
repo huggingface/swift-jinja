@@ -21,6 +21,7 @@ Each stand-in has a name, so that a case can be rendered with only some of them:
   complex    a power that is a complex number is NaN
   bigint     an integer outside the range of Int is an error, or a float if it comes from the context
   group      a dictionary with exactly the keys `grouper` and `list` unpacks as a groupby group
+  fraction   the urlize filter refuses a float as the limit of a link, also if the link is shorter
 
 An object in swift-jinja has fewer types of keys than a dictionary in Python.
 These stand-ins change the keys of a dictionary literal:
@@ -48,6 +49,7 @@ More stand-ins describe where swift-jinja accepts a template that Jinja2 rejects
   items      the items filter gives nothing for a value that isn't a mapping
   unique     the unique filter takes lists and dictionaries
   round      the round filter ignores a precision that isn't an integer, such as `1.5|round('ceil')`
+  test-keywords    a test after `is` ignores its keyword arguments
   loopctl-outside  `break` or `continue` outside a loop is an error only when it runs
   condexpr-in-tag  `{% if a if b %}` is valid without parentheses
 """
@@ -319,6 +321,11 @@ class Generator(CodeGenerator):
         else:
             self.writeline("raise RuntimeError('continue outside a loop')", node)
 
+    def visit_Test(self, node, frame):
+        if "test-keywords" in self.environment.standins:
+            node.kwargs = []
+        super().visit_Test(node, frame)
+
     def visit_Const(self, node, frame):
         if "bigint" in self.environment.standins:
             checked(node.value)
@@ -478,6 +485,19 @@ def install(env, names):
             return result
 
         new.filters["filesizeformat"] = filesizeformat
+    if "fraction" in names:
+        link = new.filters["urlize"]
+
+        # The arguments are the evaluation context, the text, and the filter's own.
+        def urlize(*args, **kwargs):
+            result = link(*args, **kwargs)
+            limit = kwargs.get("trim_url_limit", args[2] if len(args) > 2 else None)
+            if isinstance(limit, float) and "<a href" in result:
+                raise TypeError("a fraction can't limit a link")
+            return result
+
+        urlize.__dict__.update(link.__dict__)
+        new.filters["urlize"] = urlize
     new.globals.update(env.globals)
     new.tests = dict(env.tests)
     if "identity" in names:

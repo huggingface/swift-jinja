@@ -150,6 +150,7 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ 1|xmlattr }}", "filter-value"),
             ("{{ 1.5|round('ceil') }}", "round"),
             ("{{ missing|attr('role') }}", "undefined"),
+            ("{{ 1 is sameas(1, other=0) }}", "test-keywords"),
             ("{{ range(3)|tojson('') }}", "range"),
             ("{% for x in [1] %}{{ x }}{% else %}{% break %}{% endfor %}", "loopctl-outside"),
             ("{% if 1 if 0 else 1 %}a{% elif 1 if 1 %}b{% endif %}", "condexpr-in-tag"),
@@ -179,6 +180,14 @@ class RenderedLabelTests(unittest.TestCase):
             self.assertLabel(template, ("b", "bigint"), {"x": 9223372036854775807})
         self.assertLabel("{{ x|filesizeformat }}", ("b", "bigint"), {"x": -1e22})
         self.assertLabel("{{ x }}{{ x|abs }}", ("a", "bigint"), {"x": 99999999999999999999})
+
+    def test_fractions(self):
+        context = {"s": "http://a.com"}
+        self.assertLabel("{{ s|urlize(50.5) }}", ("b", "fraction"), context)
+        self.assertLabel("{{ s|truncate(end=1.5) }}", ("c", "fraction"), context)
+        self.assertLabel("{{ s|urlize(rel=1.5) }}", ("c", "fraction"), context)
+        # Both engines refuse to cut a string at a fraction.
+        self.assertLabel("{{ s|truncate(5.5) }}{{ s|urlize(5.5) }}", ("d", None), context)
 
     def test_a_label_does_not_depend_on_an_earlier_case(self):
         case = {"template": "{{ s|random }}{{ missing|xmlattr }}", "context": {"s": "a" * 9}, "mode": "default", "options": {}}
@@ -232,6 +241,7 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ missing.a }}{{ 1 / 2 }}", "0.0", "undefined"),
             ("{% if 1 if 0 %}a{% endif %}{{ 1 / 2 }}", "0.0", "condexpr-in-tag"),
             ("{% if false %}{% break %}{% endif %}{{ 1 / 2 }}", "0.0", "loopctl-outside"),
+            ("{{ 1 is sameas(1, other=0) }}", "False", "test-keywords"),
         ]:
             self.assertFault(template, wrong, right, {"d": {"a": 1}})
 
