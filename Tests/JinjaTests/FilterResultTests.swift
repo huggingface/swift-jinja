@@ -185,4 +185,31 @@ struct FilterResultTests {
     func largeNumberStrings(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let urlsCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ s|urlize }}",
+            context:
+                #"{"s": "<script>x</script> http://a.b/\"x (see www.x.com/a_(b)). me@x.com, mailto:me@x.com <http://1.2.3.4:80/> ftp://h http://a.b/\u0301"}"#,
+            output:
+                "&lt;script&gt;x&lt;/script&gt; http://a.b/&#34;x (see <a href=\"https://www.x.com/a_(b)\" rel=\"noopener\">www.x.com/a_(b)</a>). <a href=\"mailto:me@x.com\">me@x.com</a>, <a href=\"mailto:me@x.com\">me@x.com</a> &lt;<a href=\"http://1.2.3.4:80/\" rel=\"noopener\">http://1.2.3.4:80/</a>&gt; ftp://h http://a.b/\u{301}"
+        ),
+        Jinja2Case(
+            template: #"{{ s|urlize(12, true, target='_blank', rel='me"') }}"#,
+            context: #"{"s": "http://example.com/long/path?a=1&b=2"}"#,
+            output:
+                #"<a href="http://example.com/long/path?a=1&amp;b=2" rel="me&#34; nofollow noopener" target="_blank">http://examp...</a>"#
+        ),
+        Jinja2Case(
+            template: "{{ s|urlize(extra_schemes=['tel:', 'ftp:']) }}",
+            context: #"{"s": "tel:+1 ftp://h x"}"#,
+            output: #"<a href="tel:+1" rel="noopener">tel:+1</a> <a href="ftp://h" rel="noopener">ftp://h</a> x"#
+        ),
+        Jinja2Case(template: "{{ 5|urlize }}|{{ [1, '<a>']|urlize }}", output: "5|[1, &#39;&lt;a&gt;&#39;]"),
+    ]
+
+    @Test("urlize", arguments: urlsCases)
+    func urls(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

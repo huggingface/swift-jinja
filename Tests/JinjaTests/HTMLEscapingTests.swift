@@ -66,8 +66,6 @@ struct HTMLEscapingTests {
         }
     }
 
-    /// Jinja2 gives the expected values with its `urlize.rel` policy set to none,
-    /// because swift-jinja has no such policy and doesn't add `rel="noopener"`.
     @Test(
         "urlize escapes its input",
         arguments: [
@@ -77,13 +75,13 @@ struct HTMLEscapingTests {
             ("&lt;", "&amp;lt;"),
             (
                 "(http://a.com/\"\u{301}x).",
-                "(<a href=\"http://a.com/&#34;\u{301}x\">http://a.com/&#34;\u{301}x</a>)."
+                "(<a href=\"http://a.com/&#34;\u{301}x\" rel=\"noopener\">http://a.com/&#34;\u{301}x</a>)."
             ),
             (
                 "http://a.com/?a=1&b=2, <b>",
-                #"<a href="http://a.com/?a=1&amp;b=2">http://a.com/?a=1&amp;b=2</a>, &lt;b&gt;"#
+                #"<a href="http://a.com/?a=1&amp;b=2" rel="noopener">http://a.com/?a=1&amp;b=2</a>, &lt;b&gt;"#
             ),
-            ("www.a.com/<b", #"<a href="https://www.a.com/&lt;b">www.a.com/&lt;b</a>"#),
+            ("www.a.com/<b", #"<a href="https://www.a.com/&lt;b" rel="noopener">www.a.com/&lt;b</a>"#),
         ]
     )
     func urlize(text: String, expected: String) throws {
@@ -93,23 +91,14 @@ struct HTMLEscapingTests {
     @Test(
         "urlize escapes its arguments",
         arguments: [
-            ("target=q", "\"\u{301} x=\"", " target=\"&#34;\u{301} x=&#34;\""),
-            ("rel=q", "\"\u{301}", " rel=\"&#34;\u{301}\""),
+            ("target=q", "\"\u{301} x=\"", " rel=\"noopener\" target=\"&#34;\u{301} x=&#34;\""),
+            ("rel=q", "\"\u{301}", " rel=\"&#34;\u{301} noopener\""),
         ]
     )
     func urlizeArguments(argument: String, value: String, attribute: String) throws {
         #expect(
             try render("{{ 'http://a.com'|urlize(\(argument)) }}", ["q": .string(value)])
                 == Array("<a href=\"http://a.com\"\(attribute)>http://a.com</a>".unicodeScalars)
-        )
-    }
-
-    /// Jinja2 refuses this scheme, which isn't a valid prefix of a URI.
-    @Test("urlize escapes a link with an extra scheme")
-    func urlizeExtraScheme() throws {
-        #expect(
-            try render("{{ s|urlize(extra_schemes=[q]) }}", ["q": "x\"\u{301}", "s": "x\"\u{301}:<"])
-                == Array("<a href=\"x&#34;\u{301}:&lt;\">x&#34;\u{301}:&lt;</a>".unicodeScalars)
         )
     }
 }

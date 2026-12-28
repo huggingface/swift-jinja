@@ -1858,10 +1858,6 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard case let .string(text) = args.first else {
-            return .string("")
-        }
-
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
@@ -1875,128 +1871,38 @@ public enum Filters {
             ]
         )
 
-        let trimUrlLimit: Int?
-        if case let .int(limit)? = arguments["trim_url_limit"] {
-            trimUrlLimit = limit
-        } else {
-            trimUrlLimit = nil
+        let limit: Int?
+        switch arguments["trim_url_limit"]! {
+        case let .int(value): limit = value
+        case .null: limit = nil
+        default: throw JinjaError.runtime("urlize filter requires an integer or none for trim_url_limit")
         }
-
-        let nofollow = arguments["nofollow"]!.isTruthy
-
-        let target: String?
-        if case let .string(t)? = arguments["target"] {
-            target = t
-        } else {
-            target = nil
+        // Jinja2's `urlize.rel` policy adds `noopener`.
+        var relations: Set<String> = ["noopener"]
+        if case let .string(rel) = arguments["rel"] {
+            relations.formUnion(rel.unicodeScalars.split(whereSeparator: \.isPythonWhitespace).map(String.init))
         }
+        if arguments["nofollow"]!.isTruthy { relations.insert("nofollow") }
 
-        let rel: String?
-        if case let .string(r)? = arguments["rel"] {
-            rel = r
-        } else {
-            rel = nil
-        }
+        var target: String?
+        if case let .string(value) = arguments["target"], !value.isEmpty { target = value }
 
-        func buildAttributes() -> String {
-            var attributes = ""
-            if nofollow { attributes += " rel=\"nofollow\"" }
-            if let target = target { attributes += " target=\"\(htmlEscape(target))\"" }
-            if let rel = rel { attributes += " rel=\"\(htmlEscape(rel))\"" }
-            return attributes
-        }
-
-        let extraSchemes: Set<String> = {
-            guard case let .array(values) = arguments["extra_schemes"] else { return [] }
-            return Set(
-                values.compactMap { value in
-                    if case let .string(scheme) = value { return scheme.lowercased() }
-                    return nil
-                }
-            )
-        }()
-        let safeSchemes = Set(["http", "https", "mailto"])
-        let allowedSchemes = safeSchemes.union(extraSchemes)
-
-        let leadingPunctuation = CharacterSet(charactersIn: "([")
-        let trailingPunctuation = CharacterSet(charactersIn: ".,:;!?)\"]")
-
-        let nsText = text as NSString
-        let regex = try NSRegularExpression(pattern: "\\S+")
-        var result = ""
-        var lastIndex = 0
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
-
-        for match in matches {
-            let range = match.range
-            if range.location > lastIndex {
-                // `\s` matches no character that HTML escapes.
-                result += nsText.substring(with: NSRange(location: lastIndex, length: range.location - lastIndex))
+        let schemes = try (iterableItems(arguments["extra_schemes"]!) ?? []).map { value -> String in
+            guard case let .string(scheme) = value,
+                scheme.range(of: #"^[\w.+-]{2,}:/{0,2}$"#, options: .regularExpression) != nil
+            else {
+                throw JinjaError.runtime("\(value.pythonRepr) is not a valid URI scheme prefix")
             }
-            let word = nsText.substring(with: range)
-            var core = word
-            var prefix = ""
-            var suffix = ""
-
-            while let first = core.unicodeScalars.first, leadingPunctuation.contains(first) {
-                prefix.append(Character(first))
-                core.removeFirst()
-            }
-            while let last = core.unicodeScalars.last, trailingPunctuation.contains(last) {
-                suffix.insert(Character(last), at: suffix.startIndex)
-                core.removeLast()
-            }
-
-            var replacement = htmlEscape(word)
-            if !core.isEmpty {
-                let lower = core.lowercased()
-                let hasScheme = core.contains(":")
-                let isMailto = lower.hasPrefix("mailto:")
-                let isHttp = lower.hasPrefix("http://") || lower.hasPrefix("https://")
-                let isWww = lower.hasPrefix("www.")
-                let isEmail = core.contains("@") && !isHttp && !isMailto
-
-                let schemeMatch: Bool = {
-                    guard hasScheme else { return false }
-                    let scheme = lower.split(separator: ":").first.map(String.init) ?? ""
-                    return allowedSchemes.contains(scheme)
-                }()
-
-                if isHttp || isWww || isMailto || isEmail || schemeMatch {
-                    let url: String
-                    if isEmail && !isMailto {
-                        url = "mailto:\(core)"
-                    } else if isWww {
-                        url = "https://\(core)"
-                    } else {
-                        url = core
-                    }
-
-                    let displayUrl: String
-                    if let limit = trimUrlLimit, core.count > limit {
-                        // Like Python's `url[:limit]`, a negative limit counts from the end.
-                        let length = limit >= 0 ? limit : Swift.max(0, core.count + limit)
-                        displayUrl = String(core.prefix(length)) + "..."
-                    } else {
-                        displayUrl = core
-                    }
-                    let escapedUrl = htmlEscape(url)
-                    let escapedDisplayUrl = htmlEscape(displayUrl)
-                    replacement =
-                        "\(htmlEscape(prefix))<a href=\"\(escapedUrl)\"\(buildAttributes())>\(escapedDisplayUrl)</a>"
-                        + htmlEscape(suffix)
-                }
-            }
-
-            result += replacement
-            lastIndex = range.location + range.length
+            return scheme
         }
 
-        if lastIndex < nsText.length {
-            result += nsText.substring(from: lastIndex)
-        }
-
-        return .string(result)
+        let linker = try URLLinker(
+            attributes: " rel=\"\(htmlEscape(relations.sorted().joined(separator: " ")))\""
+                + (target.map { " target=\"\(htmlEscape($0))\"" } ?? ""),
+            limit: limit,
+            schemes: schemes
+        )
+        return .string(linker.link(htmlEscape(softString(args.first))))
     }
 
     /// Dictionary of all built-in filters available for use in templates.

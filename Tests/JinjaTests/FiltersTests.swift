@@ -1054,7 +1054,7 @@ struct FiltersTests {
         let text = "Visit https://example.com for more info"
         let result = try Filters.urlize([.string(text)], kwargs: [:], env: env)
         if case .string(let str) = result {
-            #expect(str.contains("<a href=\"https://example.com\">"))
+            #expect(str.contains("<a href=\"https://example.com\" rel=\"noopener\">"))
             #expect(str.contains("</a>"))
         } else {
             Issue.record("Expected string result")
@@ -1066,11 +1066,11 @@ struct FiltersTests {
         let text = "Use ftp://example.com or contact me@example.com"
         let result = try Filters.urlize(
             [.string(text)],
-            kwargs: ["extra_schemes": .array([.string("ftp")])],
+            kwargs: ["extra_schemes": .array([.string("ftp:")])],
             env: env
         )
         if case .string(let str) = result {
-            #expect(str.contains("<a href=\"ftp://example.com\">"))
+            #expect(str.contains("<a href=\"ftp://example.com\" rel=\"noopener\">"))
             #expect(str.contains("<a href=\"mailto:me@example.com\">"))
         } else {
             Issue.record("Expected string result")
@@ -3237,7 +3237,7 @@ struct FiltersTests {
     @Test("urlize filter with non-string")
     func urlizeFilterNonString() throws {
         let result = try Filters.urlize([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        #expect(result == .string("42"))
     }
 
     @Test("urlize filter with trim_url_limit")
@@ -3262,7 +3262,7 @@ struct FiltersTests {
             env: env
         )
         if case .string(let str) = result {
-            #expect(str.contains("rel=\"nofollow\""))
+            #expect(str.contains("rel=\"nofollow noopener\""))
         } else {
             Issue.record("Expected string result")
         }
