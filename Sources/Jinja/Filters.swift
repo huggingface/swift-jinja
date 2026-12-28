@@ -82,11 +82,12 @@ public enum Filters {
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
-            parameters: ["separator", "attribute"],
-            defaults: ["separator": .string(""), "attribute": .null]
+            parameters: ["d", "attribute"],
+            defaults: ["d": .string(""), "attribute": .null],
+            aliases: ["separator": "d"]
         )
 
-        let separator = softString(arguments["separator"])
+        let separator = softString(arguments["d"])
 
         let strings: [String]
         if let attribute = arguments["attribute"], attribute != .null {
@@ -365,12 +366,13 @@ public enum Filters {
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
-            parameters: ["numSlices", "fillWith"],
-            defaults: ["fillWith": .null]
+            parameters: ["slices", "fill_with"],
+            defaults: ["fill_with": .null],
+            aliases: ["numSlices": "slices", "fillWith": "fill_with"]
         )
 
-        guard case let .int(numSlices) = arguments["numSlices"], numSlices != 0 else {
-            throw JinjaError.runtime("slice filter requires nonzero integer numSlices parameter")
+        guard case let .int(numSlices) = arguments["slices"], numSlices != 0 else {
+            throw JinjaError.runtime("slice filter requires nonzero integer slices parameter")
         }
 
         // Like Jinja2, a negative number of slices gives no slices.
@@ -378,7 +380,7 @@ public enum Filters {
             return .array([])
         }
 
-        let fillWith = arguments["fillWith"]!
+        let fillWith = arguments["fill_with"]!
         var result = try repeatedArray([Value](), count: numSlices)
 
         // Like Jinja2, put consecutive items in each slice,
@@ -435,8 +437,8 @@ public enum Filters {
                     try Interpreter.evaluateFilter(filterName, [$0], kwargs: [:], env: env)
                 }
             )
-        } else if let attribute = arguments["attribute"], attribute != .null {
-            let getter = try attributeGetter(attribute, default: arguments["default"]!)
+        } else if kwargs["attribute"] != nil {
+            let getter = try attributeGetter(arguments["attribute"]!, default: arguments["default"]!)
             return try .array(items.map(getter))
         }
 
@@ -454,7 +456,8 @@ public enum Filters {
         }
 
         let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
+            // The rest of the arguments are the test's.
+            args: Array(args.dropFirst().prefix(1)),
             kwargs: kwargs,
             parameters: ["testname"],
             defaults: ["testname": .null]
@@ -486,7 +489,8 @@ public enum Filters {
         }
 
         let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
+            // The rest of the arguments are the test's.
+            args: Array(args.dropFirst().prefix(1)),
             kwargs: kwargs,
             parameters: ["testname"],
             defaults: ["testname": .null]
@@ -523,7 +527,8 @@ public enum Filters {
         if items.isEmpty { return .array([]) }
 
         let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
+            // The rest of the arguments are the test's.
+            args: Array(args.dropFirst().prefix(2)),
             kwargs: kwargs,
             parameters: ["attribute", "testname"],
             defaults: ["testname": .null]
@@ -563,7 +568,8 @@ public enum Filters {
         if items.isEmpty { return .array([]) }
 
         let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
+            // The rest of the arguments are the test's.
+            args: Array(args.dropFirst().prefix(2)),
             kwargs: kwargs,
             parameters: ["attribute", "testname"],
             defaults: ["testname": .null]
@@ -782,7 +788,7 @@ public enum Filters {
         env: Environment
     ) throws -> Value {
         _ = try resolveCallArguments(
-            args: Array(args.dropFirst()),
+            args: [],
             kwargs: kwargs,
             parameters: [],
             defaults: [:]
@@ -1068,7 +1074,7 @@ public enum Filters {
             args: Array(args.dropFirst()),
             kwargs: kwargs,
             parameters: policies.tojsonParameters,
-            defaults: ["indent": .null, "ensure_ascii": .null, "separators": .null, "sort_keys": .null]
+            defaults: Dictionary(uniqueKeysWithValues: policies.tojsonParameters.map { ($0, .null) })
         )
 
         var options = policies.jsonDumpsOptions
@@ -1076,16 +1082,20 @@ public enum Filters {
         switch arguments["indent"]?.booleanAsInt {
         case .int(let count):
             options.indent = count
+            options.indentString = nil
+        case .string(let string):
+            options.indentString = string
         case .null, .undefined, nil:
             break
         default:
-            throw JinjaError.runtime("tojson indent must be an integer or none")
+            throw JinjaError.runtime("tojson indent must be an integer, a string, or none")
         }
         if let ensureASCII = arguments["ensure_ascii"], ensureASCII != .null {
             options.ensureASCII = ensureASCII.isTruthy
         }
         if let separators = arguments["separators"], separators != .null {
-            guard case .array(let items) = separators, items.count == 2,
+            // As in Python, a string of two characters is also a pair.
+            guard let items = try iterableItems(separators), items.count == 2,
                 case .string(let item) = items[0], case .string(let key) = items[1]
             else {
                 throw JinjaError.runtime("tojson separators must be a pair of strings or none")
@@ -1568,15 +1578,16 @@ public enum Filters {
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
-            parameters: ["batchSize", "fillWith"],
-            defaults: ["fillWith": .null]
+            parameters: ["linecount", "fill_with"],
+            defaults: ["fill_with": .null],
+            aliases: ["batchSize": "linecount", "fillWith": "fill_with"]
         )
 
-        guard case let .int(batchSize) = arguments["batchSize"], batchSize > 0 else {
-            throw JinjaError.runtime("batch filter requires positive integer batchSize parameter")
+        guard case let .int(batchSize) = arguments["linecount"], batchSize > 0 else {
+            throw JinjaError.runtime("batch filter requires positive integer linecount parameter")
         }
 
-        let fillWith = arguments["fillWith"]!
+        let fillWith = arguments["fill_with"]!
 
         var result = [Value]()
         var batch = [Value]()

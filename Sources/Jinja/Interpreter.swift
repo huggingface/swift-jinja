@@ -84,7 +84,7 @@ public final class Environment: @unchecked Sendable {
                 jsonSerializer: .htmlSafe,
                 jsonDumpsOptions: .init(ensureASCII: true, sortKeys: true)
             )
-            policies.tojsonParameters = ["indent", "ensure_ascii", "separators", "sort_keys"]
+            policies.tojsonParameters = ["indent"]
             return policies
         }()
     }

@@ -1236,7 +1236,7 @@ struct FiltersTests {
     @Test("tojson filter rejects invalid template indentation")
     func tojsonFilterRejectsInvalidIndent() throws {
         #expect(throws: JinjaError.self) {
-            try Filters.tojson([.int(1)], kwargs: ["indent": "invalid"], env: env)
+            try Filters.tojson([.int(1)], kwargs: ["indent": 1.5], env: env)
         }
     }
 

@@ -127,4 +127,35 @@ struct FilterResultTests {
     func undefinedInput(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let argumentNamesCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ [1]|map(attribute=none)|list }}{{ [1, 2]|map(attribute=none, default=3)|list }}",
+            output: "[1][1, 2]"
+        ),
+        Jinja2Case(
+            template: "{{ [1, {'a': 2}]|tojson(indent=' ') }}",
+            isTransformers: true,
+            output: "[\n 1,\n {\n  \"a\": 2\n }\n]"
+        ),
+        Jinja2Case(template: "{{ [1]|tojson(indent='--') }}", isTransformers: true, output: "[\n--1\n]"),
+        Jinja2Case(template: "{{ [1]|tojson(' ') }}", output: "[\n 1\n]"),
+        Jinja2Case(template: "{{ [1]|tojson(separators=',:') }}", isTransformers: true, output: "[1]"),
+        Jinja2Case(template: "{{ [1]|tojson(separators=[',', ':']) }}", isTransformers: true, output: "[1]"),
+        Jinja2Case(template: "{{ {'a': 1}|tojson(indent='') }}", isTransformers: true, output: "{\n\"a\": 1\n}"),
+        Jinja2Case(
+            template: "{{ [1]|slice(slices=2)|list }}{{ [1]|batch(linecount=2, fill_with=0)|list }}",
+            output: "[[1], []][[1, 0]]"
+        ),
+        Jinja2Case(template: "{{ [1, 2]|join(d='-') }}", output: "1-2"),
+        Jinja2Case(
+            template: "{{ 'a.b'.split(sep='.') }}{{ 'a.b.c'.split('.', maxsplit=1) }}",
+            output: "['a', 'b']['a', 'b.c']"
+        ),
+    ]
+
+    @Test("Arguments of filters and methods", arguments: argumentNamesCases)
+    func argumentNames(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

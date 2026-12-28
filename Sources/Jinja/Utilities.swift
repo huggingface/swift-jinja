@@ -14,21 +14,23 @@ import Foundation
 ///   - kwargs: A dictionary of keyword arguments (`[String: Value]`).
 ///   - parameters: An ordered list of parameter names for the filter.
 ///   - defaults: A dictionary of default values for optional parameters.
+///   - aliases: Other names that a keyword argument can use for a parameter.
 /// - Returns: A dictionary of resolved argument names and their `Value`.
-/// - Throws: `JinjaError.runtime` if arguments are invalid (e.g., duplicate, unexpected).
+/// - Throws: `JinjaError.runtime` if arguments are invalid (e.g., duplicate, unexpected, or too many).
 internal func resolveCallArguments(
     args: [Value],
     kwargs: [String: Value],
     parameters: [String],
-    defaults: [String: Value] = [:]
+    defaults: [String: Value] = [:],
+    aliases: [String: String] = [:]
 ) throws -> [String: Value] {
     var resolvedArgs: [String: Value] = [:]
+    guard args.count <= parameters.count else {
+        throw JinjaError.runtime("Expected at most \(parameters.count) arguments, got \(args.count).")
+    }
 
     // Handle positional arguments
     for (i, arg) in args.enumerated() {
-        if i >= parameters.count {
-            break  // Allow for filters with variable arguments
-        }
         let paramName = parameters[i]
         if kwargs.keys.contains(paramName) {
             throw JinjaError.runtime(
@@ -39,7 +41,8 @@ internal func resolveCallArguments(
     }
 
     // Handle keyword arguments
-    for (name, value) in kwargs {
+    for (keyword, value) in kwargs {
+        let name = aliases[keyword] ?? keyword
         guard parameters.contains(name) else {
             throw JinjaError.runtime("Unexpected keyword argument '\(name)' for filter.")
         }

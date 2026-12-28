@@ -1113,16 +1113,35 @@ struct InterpreterTests {
         #expect(result["name"] == .string("provided"))
     }
 
-    @Test("resolveCallArguments extra positional args ignored")
-    func resolveCallArgumentsExtraPositional() throws {
-        let result = try resolveCallArguments(
-            args: [.string("a"), .string("b"), .string("extra")],
-            kwargs: [:],
-            parameters: ["first", "second"],
-            defaults: [:]
-        )
-        #expect(result["first"] == .string("a"))
-        #expect(result["second"] == .string("b"))
-        #expect(result.count == 2)
+    @Test("resolveCallArguments rejects extra positional arguments")
+    func resolveCallArgumentsExtraPositional() {
+        #expect(throws: JinjaError.self) {
+            try resolveCallArguments(
+                args: [.string("a"), .string("b"), .string("extra")],
+                kwargs: [:],
+                parameters: ["first", "second"]
+            )
+        }
+    }
+
+    @Test(
+        "Templates can't pass arguments that a filter, test, or method doesn't have",
+        arguments: [
+            "{{ 'a'|upper(1) }}", "{{ 'a'|replace('a', 'b', 1, 2) }}", "{{ 'a'.upper(1) }}",
+            "{{ 1 is odd(1) }}", "{{ [1]|select('odd', 1) }}", "{{ [1]|tojson(false, 1, none, true, 5) }}",
+        ]
+    )
+    func extraArguments(_ template: String) {
+        #expect(throws: JinjaError.self) { try Template(template).render([:]) }
+    }
+
+    @Test(
+        "Jinja2's own tojson only has an indent argument",
+        arguments: ["{{ [1]|tojson(2, 3) }}", "{{ [1]|tojson(ensure_ascii=true) }}", "{{ 1|tojson(sort_keys=true) }}"]
+    )
+    func jinja2ToJSONArguments(_ template: String) {
+        let environment = Environment()
+        environment.policies = .jinja2
+        #expect(throws: JinjaError.self) { try Template(template).render([:], environment: environment) }
     }
 }

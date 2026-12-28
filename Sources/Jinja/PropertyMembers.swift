@@ -186,12 +186,13 @@ enum PropertyMembers {
                 let arguments = try resolveCallArguments(
                     args: args,
                     kwargs: kwargs,
-                    parameters: ["separator", "maxsplit"],
-                    defaults: ["separator": .null, "maxsplit": .int(-1)]
+                    parameters: ["sep", "maxsplit"],
+                    defaults: ["sep": .null, "maxsplit": .int(-1)],
+                    aliases: ["separator": "sep"]
                 )
 
                 let separator: String? = {
-                    guard case let .string(sep) = arguments["separator"] else { return nil }
+                    guard case let .string(sep) = arguments["sep"] else { return nil }
                     return sep
                 }()
 
