@@ -1583,8 +1583,8 @@ public enum Filters {
             aliases: ["batchSize": "linecount", "fillWith": "fill_with"]
         )
 
-        guard case let .int(batchSize) = arguments["linecount"], batchSize > 0 else {
-            throw JinjaError.runtime("batch filter requires positive integer linecount parameter")
+        guard case let .int(batchSize) = arguments["linecount"] else {
+            throw JinjaError.runtime("batch filter requires integer linecount parameter")
         }
 
         let fillWith = arguments["fill_with"]!
@@ -1592,15 +1592,16 @@ public enum Filters {
         var result = [Value]()
         var batch = [Value]()
         for item in items {
-            batch.append(item)
+            // Check before adding the item, as Jinja2 does, so that a size of 0 gives an empty batch first.
             if batch.count == batchSize {
                 result.append(.array(batch))
                 batch = []
             }
+            batch.append(item)
         }
         if !batch.isEmpty {
             // Like Jinja2, fill the last batch only when `fill_with` isn't none.
-            if fillWith != .null {
+            if fillWith != .null, batch.count < batchSize {
                 batch += try repeatedArray(fillWith, count: batchSize - batch.count)
             }
             result.append(.array(batch))

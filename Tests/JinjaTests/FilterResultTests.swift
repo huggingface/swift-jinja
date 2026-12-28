@@ -158,4 +158,17 @@ struct FilterResultTests {
     func argumentNames(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let batchSizesCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ ''|batch(0)|list }}|{{ [1,2,3]|batch(0)|list }}|{{ [1,2,3]|batch(-1, 0)|list }}|{{ [1,2,3]|batch(2, 0)|list }}|{{ [1,2]|batch(2)|list }}",
+            output: "[]|[[], [1, 2, 3]]|[[1, 2, 3]]|[[1, 2], [3, 0]]|[[1, 2]]"
+        )
+    ]
+
+    @Test("batch accepts any size", arguments: batchSizesCases)
+    func batchSizes(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }
