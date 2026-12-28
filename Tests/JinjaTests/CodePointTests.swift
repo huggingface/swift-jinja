@@ -176,4 +176,28 @@ struct CodePointTests {
         #expect(ObjectKey.string("A").compare("a", options: .caseInsensitive) == .orderedSame)
         #expect(Value.string("e\u{301}") != Value.string("\u{E9}"))
     }
+
+    static let separatorsCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ [{'a': {u: 1}}]|map(attribute='a.' + u)|list }}|{{ [{'a': 1, u: 2}, {'a': 1, u: 1}]|sort(attribute='a,' + u)|map(attribute=u)|list }}",
+            context: #"{"u":"\u0301"}"#,
+            output: "[1]|[1, 2]"
+        ),
+        Jinja2Case(
+            template: "{{ ('{:' + u + '>3}').format('a') }}|{{ ('{!r:' + u + '^5}').format('a') }}",
+            context: #"{"u":"\u0301"}"#,
+            output: "\u{301}\u{301}a|\u{301}'a'\u{301}"
+        ),
+        Jinja2Case(
+            template: "{{ 'http://a.com'|urlize(rel=t ~ ' ' ~ s) }}",
+            context: #"{"s":"e\u0301","t":"\u00e9"}"#,
+            output: "<a href=\"http://a.com\" rel=\"e\u{301} noopener \u{E9}\">http://a.com</a>"
+        ),
+    ]
+
+    @Test("a combining mark after a separator", arguments: separatorsCases)
+    func separators(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

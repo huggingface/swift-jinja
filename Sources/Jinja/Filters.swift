@@ -1770,9 +1770,12 @@ public enum Filters {
         )
 
         // Jinja2's `urlize.rel` policy adds `noopener`.
-        var relations: Set<String> = ["noopener"]
+        // `ObjectKey` compares and sorts code points, unlike `String`.
+        var relations: Set<ObjectKey> = ["noopener"]
         if case let .string(rel) = arguments["rel"] {
-            relations.formUnion(rel.unicodeScalars.split(whereSeparator: \.isPythonWhitespace).map(String.init))
+            relations.formUnion(
+                rel.unicodeScalars.split(whereSeparator: \.isPythonWhitespace).map { .string(String($0)) }
+            )
         }
         if arguments["nofollow"]!.isTruthy { relations.insert("nofollow") }
 
@@ -1789,7 +1792,7 @@ public enum Filters {
         }
 
         let linker = try URLLinker(
-            attributes: " rel=\"\(htmlEscape(relations.sorted().joined(separator: " ")))\""
+            attributes: " rel=\"\(htmlEscape(relations.sorted().map(\.stringValue).joined(separator: " ")))\""
                 + (target.map { " target=\"\(htmlEscape($0))\"" } ?? ""),
             limit: arguments["trim_url_limit"]!,
             schemes: schemes
@@ -2005,12 +2008,12 @@ private func resolveAttributeValue(_ item: Value, attribute: Value) throws -> Va
 /// - Parameter component: One dot-separated component of an attribute path.
 /// - Returns: An integer index, `undefined` for an integer too large for `Int`, or a string name.
 /// - Throws: An error if the component has only digits but some aren't decimal digits.
-private func attributePathComponent(_ component: Substring) throws -> Value {
+private func attributePathComponent(_ component: String) throws -> Value {
     let scalars = component.unicodeScalars
     guard !scalars.isEmpty,
         scalars.allSatisfy({ $0.properties.numericType == .decimal || $0.properties.numericType == .digit })
     else {
-        return .string(String(component))
+        return .string(component)
     }
     var index: Int? = 0
     for scalar in scalars {
@@ -2052,7 +2055,7 @@ private func attributeGetter(
     case .null:
         path = []
     case let .string(string):
-        path = try string.split(separator: ".", omittingEmptySubsequences: false).map(attributePathComponent)
+        path = try string.pythonSplit(separator: ".").map(attributePathComponent)
     default:
         path = [attribute]
     }
@@ -2094,8 +2097,8 @@ private func multiAttributeGetter(
 ) throws -> (Value) throws -> [Value] {
     let getters: [(Value) throws -> Value]
     if case let .string(string) = attribute {
-        getters = try string.split(separator: ",", omittingEmptySubsequences: false).map {
-            try attributeGetter(.string(String($0)), caseSensitive: caseSensitive)
+        getters = try string.pythonSplit(separator: ",").map {
+            try attributeGetter(.string($0), caseSensitive: caseSensitive)
         }
     } else {
         getters = [try attributeGetter(attribute, caseSensitive: caseSensitive)]
