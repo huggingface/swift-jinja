@@ -679,6 +679,9 @@ enum Interpreter {
             // so assignments in the body stay local to it.
             try interpret(body, env: Environment(parent: env), into: &buffer)
 
+        case .reserve:
+            try executeStatement(statement, env: env)
+
         case .break:
             throw ControlFlow.break
         case .continue:
@@ -705,6 +708,11 @@ enum Interpreter {
                 body: body,
                 env: env
             )
+
+        case let .reserve(names):
+            for name in names {
+                env[name] = .undefined
+            }
 
         // These statements do not produce output directly or are handled elsewhere.
         case .if, .for, .program, .break, .continue, .call, .filter, .generation:
@@ -1126,7 +1134,7 @@ enum Interpreter {
                 case let .macro(_, _, defaults, body):
                     return defaults.values.contains(where: readsLaterItems)
                         || bodyReadsLaterItems(body)
-                case .break, .continue:
+                case .break, .continue, .reserve:
                     return false
                 case let .call(callable, callerArgs, body):
                     return readsLaterItems(callable)

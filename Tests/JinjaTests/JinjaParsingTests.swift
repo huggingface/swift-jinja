@@ -97,4 +97,91 @@ struct JinjaParsingTests {
     func macroDefaults(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let lateAssignmentCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{% for i in [1] %}{{ x is defined }}{% endfor %}{% set x = 1 %}{{ x }}",
+            context: #"{"x": 5}"#,
+            output: "False1"
+        ),
+        Jinja2Case(
+            template: "{% for i in [1, 2] if x is defined %}{{ i }}{% endfor %}{% set x = 1 %}",
+            context: #"{"x": 5}"#,
+            output: ""
+        ),
+        Jinja2Case(
+            template: "{% if x %}{% endif %}{% for i in [1] %}{{ x }}{% endfor %}{% set x = 1 %}{{ x }}",
+            context: #"{"x": 5}"#,
+            output: "51"
+        ),
+        Jinja2Case(
+            template: "{% for i in [1] %}{{ x }}{% endfor %}{% if true %}{% set x = 1 %}{% endif %}{{ x }}",
+            context: #"{"x": 5}"#,
+            output: "51"
+        ),
+        Jinja2Case(
+            template:
+                "{% for i in [1] %}{{ x }}{% endfor %}{% if true %}{% set x = 1 %}{% else %}{% set x = 2 %}{% endif %}{{ x }}",
+            context: #"{"x": 5}"#,
+            output: "51"
+        ),
+        Jinja2Case(
+            template:
+                "{% for i in [1, 2] %}{% for j in [1] %}[{{ x }}]{% endfor %}{% set x = i %}{{ x }}{% endfor %}{{ x }}",
+            context: #"{"x": 5}"#,
+            output: "[5]1[5]25"
+        ),
+        Jinja2Case(
+            template: "{% for i in [1, 2] %}{% for j in [1] %}[{{ x }}]{% endfor %}{% set x = i %}{{ x }}{% endfor %}",
+            context: #"{"x": 5}"#,
+            output: "[]1[]2"
+        ),
+        Jinja2Case(
+            template: "{% macro m() %}{{ x }}{% endmacro %}{{ m() }}|{% set x = 1 %}{{ m() }}",
+            context: #"{"x": 5}"#,
+            output: "|1"
+        ),
+        Jinja2Case(
+            template: "{% set b %}{{ x }}{% endset %}{% set x = 1 %}{{ b }}{{ x }}",
+            context: #"{"x": 5}"#,
+            output: "1"
+        ),
+        Jinja2Case(
+            template: "{% filter upper %}{{ x }}{% endfilter %}{% set x = 'b' %}{{ x }}",
+            context: #"{"x": "a"}"#,
+            output: "b"
+        ),
+        Jinja2Case(
+            template: "{% generation %}{{ x }}{% endgeneration %}{% set x = 'b' %}{{ x }}",
+            context: #"{"x": "a"}"#,
+            isTransformers: true,
+            output: "b"
+        ),
+        Jinja2Case(
+            template: "{% for i in [1] %}{{ x }}{% set x = 2 %}{% endfor %}{{ x }}",
+            context: #"{"x": 5}"#,
+            output: "55"
+        ),
+        Jinja2Case(
+            template: "{% for i in [1] %}{{ x }}{% endfor %}{% set x = x %}{{ x }}",
+            context: #"{"x": 5}"#,
+            output: "55"
+        ),
+        Jinja2Case(
+            template: "{% for i in [1] %}{{ a }}{% endfor %}{% set a, c = [1, 2] %}{{ a }}",
+            context: #"{"a": 5}"#,
+            output: "1"
+        ),
+        Jinja2Case(
+            template:
+                "{% for i in [1] %}{% if x %}a{% endif %}{% endfor %}{% if true %}{% for i in [1] %}{{ x }}{% endfor %}{% set x = 1 %}{% endif %}",
+            context: #"{"x": 5}"#,
+            output: "a5"
+        ),
+    ]
+
+    @Test("Names that a scope sets after a block", arguments: lateAssignmentCases)
+    func lateAssignment(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

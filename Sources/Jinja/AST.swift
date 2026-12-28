@@ -217,4 +217,8 @@ enum Statement: Hashable, Codable, Sendable {
     /// to create masks for assistant-generated tokens when `return_assistant_tokens_mask=True`.
     /// During template rendering, the content is output normally.
     case generation([Node])
+
+    /// Makes names undefined in the current scope until it sets them.
+    /// ``ScopeAnalyzer`` adds this statement; no tag creates it.
+    case reserve([String])
 }

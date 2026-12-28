@@ -49,7 +49,7 @@ struct Parser: Sendable {
             }
         }
 
-        return nodes
+        return ScopeAnalyzer.analyze(nodes)
     }
 
     /// Records that the syntax at the current position is one level deeper.
