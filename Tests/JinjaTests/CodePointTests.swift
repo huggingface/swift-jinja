@@ -249,4 +249,13 @@ struct CodePointTests {
     func refusedKeywordNames(_ template: String) {
         #expect(throws: JinjaError.self) { try Template(template).render([:]) }
     }
+
+    @Test("templates that differ in code points aren't equal")
+    func templateEquality() throws {
+        let precomposed = try Template("{{ '\u{E9}'|length }}")
+        #expect(try precomposed != Template("{{ 'e\u{301}'|length }}"))
+        #expect(try Template("\u{E9}") != Template("e\u{301}"))
+        #expect(try precomposed == Template("{{'\u{E9}' | length}}"))
+        #expect(try Set([precomposed, Template("{{ '\u{E9}'|length }}")]).count == 1)
+    }
 }

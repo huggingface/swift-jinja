@@ -34,6 +34,11 @@ public struct Template: Hashable, Sendable {
 
     let nodes: [Node]
 
+    /// The UTF-8 of each token that isn't ASCII.
+    ///
+    /// Two templates whose strings are only canonically equivalent have equal nodes, but can render differently.
+    private var nonASCIITokens: [[UInt8]] = []
+
     init(nodes: [Node]) {
         self.nodes = nodes
     }
@@ -47,6 +52,7 @@ public struct Template: Hashable, Sendable {
     public init(_ template: String, with options: Options = .init()) throws {
         let tokens = try Lexer.tokenize(template, options: options)
         self.nodes = try Parser.parse(tokens)
+        self.nonASCIITokens = tokens.map(\.value.utf8).filter { $0.contains { $0 >= 0x80 } }.map(Array.init)
     }
 
     /// Renders the template with the given context variables.
