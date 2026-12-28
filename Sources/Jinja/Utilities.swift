@@ -362,36 +362,13 @@ internal func pythonSplitLines(_ string: String, keepingEnds: Bool = false) -> [
     return lines
 }
 
-extension String {
-    /// Replaces ASCII code points.
-    ///
-    /// Foundation's `replacingOccurrences(of:with:)` skips a code point
-    /// that a combining mark follows, so it isn't safe for escaping.
-    func replacingCodePoints(_ replacement: (Unicode.Scalar) -> StaticString?) -> String {
-        func text(for byte: UInt8) -> StaticString? {
-            byte < 0x80 ? replacement(Unicode.Scalar(byte)) : nil
-        }
-        guard utf8.contains(where: { text(for: $0) != nil }) else { return self }
-        var result = [UInt8]()
-        result.reserveCapacity(utf8.count + utf8.count / 8)
-        for byte in utf8 {
-            if let text = text(for: byte) {
-                text.withUTF8Buffer { result.append(contentsOf: $0) }
-            } else {
-                result.append(byte)
-            }
-        }
-        return String(decoding: result, as: UTF8.self)
-    }
-}
-
 /// Decodes HTML character references as Python's `html.unescape()` does.
 ///
 /// It decodes named references from the HTML5 table, with or without a semicolon,
 /// and decimal and hexadecimal references,
 /// replacing the code points that HTML5 forbids as Python does.
 internal func htmlUnescape(_ string: String) -> String {
-    guard string.contains("&") else { return string }
+    guard string.utf8.contains(UInt8(ascii: "&")) else { return string }
     let scalars = Array(string.unicodeScalars)
     var result = String.UnicodeScalarView()
     var index = 0

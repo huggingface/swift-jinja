@@ -1751,8 +1751,6 @@ public enum Filters {
     }
 
     /// Converts URLs in text into clickable links.
-    ///
-    /// Like Jinja2, it escapes the text for HTML, both inside and outside the links.
     @Sendable public static func urlize(
         _ args: [Value],
         kwargs: [String: Value] = [:],
