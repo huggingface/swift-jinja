@@ -57,4 +57,22 @@ struct CodePointTests {
     func codePoints(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let decomposedKeysCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{% set d = {'\u{E9}': 1, 'e\u{301}': 2} %}{{ d }}{{ d['\u{E9}'] }}{{ d['e\u{301}'] }}{{ d|length }}{{ 'e\u{301}' in {'\u{E9}': 1} }}{{ {'\u{E9}': 1} == {'e\u{301}': 1} }}",
+            output: "{'\u{E9}': 1, 'e\u{301}': 2}122FalseFalse"
+        ),
+        Jinja2Case(
+            template:
+                "{{ {'\u{E9}': 1}|xmlattr }}{{ dict(a=1)|pprint }}{{ ['\u{E9}', 'z', 'e\u{301}']|min }}{{ '\u{E9}' is eq 'e\u{301}' }}",
+            output: " \u{E9}=\"1\"{'a': 1}e\u{301}False"
+        ),
+    ]
+
+    @Test("dictionary keys are sequences of code points", arguments: decomposedKeysCases)
+    func decomposedKeys(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

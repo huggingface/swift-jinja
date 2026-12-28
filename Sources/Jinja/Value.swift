@@ -915,6 +915,18 @@ public enum ObjectKey: Hashable, Sendable {
     /// An integer key, from a numeric literal.
     case int(Int)
 
+    /// Whether two keys are the same dictionary key in Python.
+    ///
+    /// String keys are the same if they have the same code points,
+    /// so a precomposed character and its decomposed form are different keys.
+    public static func == (lhs: ObjectKey, rhs: ObjectKey) -> Bool {
+        switch (lhs, rhs) {
+        case let (.string(a), .string(b)): return a.isPythonEqual(to: b)
+        case let (.int(a), .int(b)): return a == b
+        default: return false
+        }
+    }
+
     /// Creates an object key from a runtime value.
     ///
     /// A Boolean becomes the integer key 0 or 1,
