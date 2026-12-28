@@ -329,12 +329,12 @@ enum Interpreter {
 
         case let .object(pairs):
             var dict = OrderedDictionary<ObjectKey, Value>(minimumCapacity: pairs.count)
-            for (keyExpression, valueExpression) in pairs {
-                let keyValue = try evaluateExpression(keyExpression, env: env)
+            for pair in pairs {
+                let keyValue = try evaluateExpression(pair.key, env: env)
                 guard let key = ObjectKey(keyValue) else {
                     throw JinjaError.runtime("Object key must be a string or integer, not \(typeName(of: keyValue))")
                 }
-                dict[key] = try evaluateExpression(valueExpression, env: env)
+                dict[key] = try evaluateExpression(pair.value, env: env)
             }
             return .object(dict)
 

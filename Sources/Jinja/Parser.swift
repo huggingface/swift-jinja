@@ -679,7 +679,7 @@ struct Parser: Sendable {
             return .array(elements)
         case .openBrace:
             advance()
-            var pairs: OrderedDictionary<Expression, Expression> = [:]
+            var pairs: [Expression.Pair] = []
             if !check(.closeBrace) {
                 repeat {
                     let key: Expression
@@ -713,8 +713,7 @@ struct Parser: Sendable {
                         )
                     }
                     try consume(.colon, message: "Expected ':' after object key.")
-                    let value = try parseExpression()
-                    pairs[key] = value
+                    pairs.append(.init(key: key, value: try parseExpression()))
                     if !check(.closeBrace) && !match(.comma) {
                         break
                     }

@@ -93,6 +93,11 @@ struct JinjaParsingTests {
             context: ##"{"x": "X"}"##,
             output: "1212"
         ),
+        Jinja2Case(
+            template: "{{ {x: 1, 'x': 2, x: 3}['x'] }}{{ {x: 1, 'b': 2, 'x': 3} }}",
+            context: #"{"x": "x"}"#,
+            output: "3{'x': 3, 'b': 2}"
+        ),
     ]
 
     @Test(

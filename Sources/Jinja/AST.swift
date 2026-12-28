@@ -39,8 +39,14 @@ indirect enum Expression: Hashable, Codable, Sendable {
     /// Tuple literal with ordered elements.
     case tuple([Expression])
 
-    /// Object literal with key-value pairs.
-    case object(OrderedDictionary<Expression, Expression>)
+    /// A key and its value in an object literal.
+    struct Pair: Hashable, Codable, Sendable {
+        let key: Expression
+        let value: Expression
+    }
+    /// Object literal with key-value pairs, in the order of the template.
+    /// Two pairs can have the same key, and the later one sets its value.
+    case object([Pair])
 
     /// Variable or function identifier reference.
     case identifier(String)
