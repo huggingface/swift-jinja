@@ -8,6 +8,9 @@ public struct Macro: Hashable, Sendable {
     // Decoding an ordinary macro never creates this payload.
     var namespace: Namespace? = nil
 
+    /// The scope that defines the macro.
+    var scope = Scope(nil)
+
     /// The name of the macro.
     public let name: String
 
@@ -37,6 +40,26 @@ public struct Macro: Hashable, Sendable {
         self.parameters = parameters
         self.defaults = defaults
         self.body = body
+    }
+}
+
+// MARK: - Scope
+
+extension Macro {
+    /// A reference to the scope that defines a macro.
+    ///
+    /// The reference is weak because the scope's variables hold the macro.
+    /// It has no effect on whether two macros are equal.
+    final class Scope: Hashable, @unchecked Sendable {
+        private(set) weak var environment: Environment?
+
+        init(_ environment: Environment?) {
+            self.environment = environment
+        }
+
+        static func == (lhs: Scope, rhs: Scope) -> Bool { true }
+
+        func hash(into hasher: inout Hasher) {}
     }
 }
 

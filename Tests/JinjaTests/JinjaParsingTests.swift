@@ -184,4 +184,51 @@ struct JinjaParsingTests {
     func lateAssignment(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let macroScopeCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{% macro m() %}[{{ item }}{{ loop }}]{% endmacro %}{% for item in [1] %}{{ m() }}{% endfor %}",
+            output: "[]"
+        ),
+        Jinja2Case(
+            template:
+                "{% macro m(p) %}{{ p }}{{ y }}{% endmacro %}{% set y = 1 %}{{ m(0) }}{% set y = 2 %}{{ m(0) }}{% for y in [5] %}{{ m(0) }}{% endfor %}",
+            output: "010202"
+        ),
+        Jinja2Case(
+            template:
+                "{% for x in [1, 2] %}{% macro m() %}{{ x }}{{ loop.index }}{% endmacro %}{% for x in [7, 8] %}{{ m() }}{% endfor %}{% endfor %}",
+            output: "11112222"
+        ),
+        Jinja2Case(
+            template:
+                "{% macro a(n) %}{{ n }}{{ z }}{% if n > 0 %}{{ a(n - 1) }}{% endif %}{% endmacro %}{% macro b() %}{% set z = 9 %}{{ a(2) }}{% endmacro %}{{ b() }}",
+            output: "210"
+        ),
+        Jinja2Case(
+            template:
+                "{% macro a(q) %}<{{ caller() }}>{% endmacro %}{% for i in [1, 2] %}{% call a(i) %}{{ i }}{{ q }}{% endcall %}{% endfor %}",
+            output: "<1><2>"
+        ),
+        Jinja2Case(
+            template:
+                "{% macro a(x, y=x) %}{{ x }}{{ y }}{% endmacro %}{% for x in [3] %}{{ a(1) }}{{ a(x) }}{% endfor %}",
+            output: "1133"
+        ),
+        Jinja2Case(
+            template:
+                "{% macro a(q=w) %}{{ q }}{% endmacro %}{% set f = a %}{% for w in [3] %}{{ a() }}{{ f() }}{% endfor %}",
+            output: ""
+        ),
+        Jinja2Case(
+            template:
+                "{% macro a() %}A{{ v }}{% endmacro %}{% macro b(f) %}{% set v = 1 %}{{ f() }}{% endmacro %}{{ b(a) }}",
+            output: "A"
+        ),
+    ]
+
+    @Test("a macro sees the scope that defines it", arguments: macroScopeCases)
+    func macroScope(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

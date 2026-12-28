@@ -827,9 +827,9 @@ enum Interpreter {
         body: [Node],
         env: Environment
     ) throws {
-        env[name] = .macro(
-            Macro(name: name, parameters: parameters, defaults: defaults, body: body)
-        )
+        var macro = Macro(name: name, parameters: parameters, defaults: defaults, body: body)
+        macro.scope = Macro.Scope(env)
+        env[name] = .macro(macro)
     }
 
     /// Returns the call depth for an invocation from the given environment.
@@ -850,8 +850,10 @@ enum Interpreter {
         keywordArguments: [String: Value],
         env: Environment
     ) throws -> Value {
-        let macroEnv = Environment(parent: env)
+        // A macro sees the scope that defines it, and not the variables of its caller.
+        let macroEnv = Environment(parent: macro.scope.environment ?? env)
         macroEnv.callDepth = try nextCallDepth(after: env)
+        macroEnv.maximumCallDepth = env.maximumCallDepth
 
         let caller = env["caller"]
         if caller != .undefined {
