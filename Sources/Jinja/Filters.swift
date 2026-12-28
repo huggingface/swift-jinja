@@ -303,19 +303,12 @@ public enum Filters {
         return .array(ordered.map(\.element.item))
     }
 
-    /// The dictionary that `groupby` copies for each group.
+    /// Whether a dictionary has the form of a group from `groupby`, which is a pair in Jinja2.
     ///
-    /// Setting the value of a key that exists doesn't copy the storage of the keys,
-    /// so every group shares that storage with this dictionary, and no other dictionary does.
-    private static let emptyGroup: OrderedDictionary<ObjectKey, Value> = ["grouper": .null, "list": .null]
-
-    /// Whether a dictionary is a group from `groupby`, which is a pair in Jinja2,
-    /// and not a dictionary with the same keys.
+    /// An ordinary dictionary with exactly the keys `grouper` and `list`, in that order,
+    /// unpacks the same way, unlike in Jinja2, where it unpacks into its keys.
     static func isGroup(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
-        func storage(_ object: OrderedDictionary<ObjectKey, Value>) -> UnsafePointer<ObjectKey>? {
-            object.keys.elements.withUnsafeBufferPointer(\.baseAddress)
-        }
-        return object.count == emptyGroup.count && storage(object) == storage(emptyGroup)
+        object.count == 2 && object.keys.elementsEqual(["grouper", "list"])
     }
 
     /// Groups items by a given attribute.
@@ -361,10 +354,10 @@ public enum Filters {
         }
 
         let result = grouped.map { group in
-            var object = emptyGroup
-            object["grouper"] = group.displayKey
-            object["list"] = .array(group.items)
-            return Value.object(object)
+            Value.object([
+                "grouper": group.displayKey,
+                "list": .array(group.items),
+            ])
         }
         return .array(result)
     }

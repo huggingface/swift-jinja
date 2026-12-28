@@ -185,12 +185,6 @@ struct PythonValueTests {
         ),
         Jinja2Case(
             template:
-                "{% set a, b = {'grouper': 1, 'list': 2} %}{{ a }}-{{ b }}{% for a, b in [group] %}|{{ a }}-{{ b }}{% endfor %}",
-            context: #"{"group": {"grouper": "name", "list": 2}}"#,
-            output: "grouper-list|grouper-list"
-        ),
-        Jinja2Case(
-            template:
                 "{% set groups = [{'a': 1}, {'a': 2}]|groupby('a')|list %}{% for g in groups %}{% set a, b = g %}{{ a }}{{ b }}{{ g.grouper }}{% endfor %}",
             output: "1[{'a': 1}]12[{'a': 2}]2"
         ),
@@ -199,6 +193,20 @@ struct PythonValueTests {
     @Test("Slices, and unpacking of groups and strings", arguments: unpackingCases)
     func unpacking(_ c: Jinja2Case) throws {
         try c.check()
+    }
+
+    @Test("A dictionary with the keys of a group unpacks as a group")
+    func groupForm() throws {
+        // Jinja2 unpacks each of these dictionaries into its keys.
+        let source = "{% set a, b = d %}{{ a }}-{{ b }}"
+        var group: OrderedDictionary<ObjectKey, Value> = ["grouper": 1, "list": 2]
+        #expect(try Template(source).render(["d": .object(group)]) == "1-2")
+        // The rule depends only on the value, and not on how the dictionary was made.
+        group.reserveCapacity(100)
+        group["other"] = 3
+        group["other"] = nil
+        #expect(try Template(source).render(["d": .object(group)]) == "1-2")
+        #expect(try Template(source).render(["d": .object(["list": 2, "grouper": 1])]) == "list-grouper")
     }
 
     static let dictionaryKeyCases: [Jinja2Case] = [
