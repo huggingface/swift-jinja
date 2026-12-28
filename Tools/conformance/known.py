@@ -47,15 +47,16 @@ STANDINS = {
     "callable": "a function, class, or method prints as [Function]",
     "loop": "`loop` prints as a dictionary",
     "identity": "sameas compares values of the same type",
+    "folding": "Jinja2 evaluates a constant when it compiles the template, and fails for infinity and NaN",
     "undefined": "an attribute or item of an undefined value is undefined, not an error",
     "str-add": "`+` between a string and another value joins them",
     "in": "`in` is false if the container can't hold the value",
     "test": "a test such as `odd` or `gt` is false for a value that it can't take",
     "items": "the items filter gives nothing for a value that isn't a mapping",
     "unique": "the unique filter takes lists and dictionaries",
-    "round": "the round filter ignores a precision that isn't an integer",
+    "round": "the round filter ignores a method that it doesn't know, and a precision that isn't an integer",
 }
-assert set(STANDINS) == {*oracle.STANDIN_TYPES, *oracle.STANDIN_LENIENCIES}
+assert set(STANDINS) == {*oracle.STANDIN_TYPES, oracle.STANDIN_FOLDING, *oracle.STANDIN_LENIENCIES}
 
 # Errors for templates that swift-jinja accepts: (label, description, pattern of Jinja2's error).
 # A stand-in for each of these would have to repeat swift-jinja's filters.

@@ -18,6 +18,10 @@ Each stand-in has a name, so that a case can be rendered with only some of them:
   loop       `loop` prints as a dictionary of its attributes
   identity   sameas compares values of the same type, because they have no identity
 
+Any stand-in also keeps Jinja2 from evaluating constants when it compiles a template.
+The name "folding" does only that.
+The compiler writes `'inf'|float` as the name `inf`, which isn't defined when the template renders.
+
 Seven more stand-ins describe where swift-jinja accepts a template that Jinja2 rejects:
 
   undefined  an attribute or item of an undefined value is undefined, not an error,
@@ -28,7 +32,8 @@ Seven more stand-ins describe where swift-jinja accepts a template that Jinja2 r
   test       a test is false for a value that it can't take, such as `'a' is odd`
   items      the items filter gives nothing for a value that isn't a mapping
   unique     the unique filter takes lists and dictionaries
-  round      the round filter ignores a precision that isn't an integer, such as `1.5|round('ceil')`
+  round      the round filter ignores a precision that isn't an integer, such as `1.5|round('ceil')`,
+             and doesn't round for a method that it doesn't know
 """
 
 import collections.abc
@@ -161,7 +166,13 @@ def unique(environment, value, case_sensitive=False, attribute=None):
 
 
 def round_filter(value, precision=0, method="common"):
-    return do_round(value, precision if isinstance(precision, int) else 0, method)
+    if not isinstance(method, str):
+        method = "common"
+    elif method not in ("common", "ceil", "floor"):
+        return float(value) if isinstance(value, (int, float)) else value
+    if not isinstance(precision, int) and not (precision is None and method == "common"):
+        precision = 0
+    return do_round(value, precision, method)
 
 
 def sameas(value, other):

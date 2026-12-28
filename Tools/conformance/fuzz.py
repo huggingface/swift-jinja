@@ -122,6 +122,10 @@ class Oracle:
             result = self.j.render({**case, "standins": names})
             return classify(result, sr) in ("match", "d")
 
+        if agrees([oracle.STANDIN_FOLDING]):
+            return {**jr, "standins": [oracle.STANDIN_FOLDING]}
+        # The compiler writes the constant infinity as the name `inf`, and NaN as `nan`.
+        folding = re.fullmatch(r"NameError: name '(inf|nan)' is not defined", jr.get("error") or "")
         for names in (oracle.STANDIN_TYPES, oracle.STANDIN_TYPES + oracle.STANDIN_LENIENCIES):
             if not agrees(names):
                 continue
@@ -130,7 +134,7 @@ class Oracle:
                 rest = [n for n in needed if n != name]
                 if rest and agrees(rest):
                     needed = rest
-            return {**jr, "standins": needed}
+            return {**jr, "standins": ([oracle.STANDIN_FOLDING] if folding else []) + needed}
         relaxed = self.j.render({**case, "standins": names})
         return jr if relaxed.get("ok") else {**jr, "relaxed_error": relaxed["error"]}
 

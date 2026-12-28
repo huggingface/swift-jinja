@@ -113,6 +113,13 @@ class RenderedLabelTests(unittest.TestCase):
         ]:
             self.assertLabel(template, ("c", label))
 
+    def test_constant_folding(self):
+        for template, label in [
+            ("{% set x = 'inf'|float %}{{ x }}", "folding"),
+            ("{% if 'nan'|float %}{% endif %}", "folding"),
+        ]:
+            self.assertLabel(template, ("c", label))
+
     def test_large_integers(self):
         self.assertLabel("{{ x|int }}", ("b", "bigint"), {"x": 1e22})
         self.assertLabel("{{ x + 1 }}", ("b", "bigint"), {"x": 9223372036854775807})
@@ -133,6 +140,7 @@ class RenderedLabelTests(unittest.TestCase):
             "{{ 'it is'|title }}{{ 'a-b c'|wordcount }}{{ 'ab'|sort }}{{ {'a': 1}|pprint }}",
             "{{ namespace(b=1, a=2) }}{{ dict(b=1, a=2) }}",
             "{%+ if true +%}\n a{% endif %}\r\n",
+            "{{ x|round(1, 'ceil') }}{{ 2.5|round(none) }}{{ '3'|filesizeformat }}{{ '%s' % x }}",
         ]:
             self.assertLabel(template, ("match", None), {"x": 5})
 

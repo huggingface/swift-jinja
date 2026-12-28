@@ -31,7 +31,10 @@ JINJA2_SERVER = HERE / "jinja2_server.py"
 
 # The stand-ins in standins.py: for types that swift-jinja doesn't have,
 # and for templates that it accepts and Jinja2 rejects.
+# With any stand-in, Jinja2 doesn't evaluate constants when it compiles a template;
+# STANDIN_FOLDING changes nothing else.
 STANDIN_TYPES = ("tuple", "range", "view", "generator", "markup", "callable", "loop", "identity")
+STANDIN_FOLDING = "folding"
 STANDIN_LENIENCIES = ("undefined", "str-add", "in", "test", "items", "unique", "round")
 
 
