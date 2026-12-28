@@ -529,7 +529,7 @@ enum Interpreter {
                 // where Jinja2 would unpack each key instead.
                 switch loopVar {
                 case .single:
-                    items = dict.keys.map { Value($0) }
+                    items = try Filters.iterableItems(.object(dict)) ?? []
                 case .tuple:
                     items = dict.map { .array([Value($0.key), $0.value]) }
                 }
@@ -763,7 +763,7 @@ enum Interpreter {
         case .identifier(let name):
             env[name] = value
         case .tuple(let expressions):
-            guard let values = try unpackedValues(of: value) else {
+            guard let values = try Filters.iterableItems(value) else {
                 throw JinjaError.runtime("Cannot unpack non-array value for tuple assignment.")
             }
             guard expressions.count == values.count else {
@@ -943,6 +943,11 @@ enum Interpreter {
             }
             return arr[safeIndex]
 
+        case let (.object(obj), .int(key)) where Filters.isGroup(obj):
+            let values = obj.values
+            let index = key < 0 ? values.count + key : key
+            return values.indices.contains(index) ? values[index] : .undefined
+
         case let (.object(obj), key):
             guard let key = ObjectKey(equalTo: key) else { return .undefined }
             return (Namespace.get(obj)?.attributes ?? obj)[key] ?? .undefined
@@ -1001,15 +1006,6 @@ enum Interpreter {
         throw JinjaError.runtime("Unknown filter: \(filterName)")
     }
 
-    /// The values that Python unpacks a value into, or `nil` if it can't unpack the value.
-    private static func unpackedValues(of value: Value) throws -> [Value]? {
-        if case let .object(object) = value, Filters.isGroup(object) {
-            // As in `{% for city, users in users|groupby('city') %}`.
-            return Array(object.values)
-        }
-        return try Filters.iterableItems(value)
-    }
-
     /// Assigns an item of a for loop to the loop variables.
     private static func bindLoopVariables(
         _ loopVar: Statement.LoopVar,
@@ -1020,7 +1016,7 @@ enum Interpreter {
         case let .single(varName):
             env[varName] = item
         case let .tuple(varNames):
-            guard let values = try unpackedValues(of: item) else {
+            guard let values = try Filters.iterableItems(item) else {
                 throw JinjaError.runtime(
                     "Cannot unpack \(typeName(of: item)) into \(varNames.count) loop variables"
                 )
@@ -1211,6 +1207,11 @@ enum Interpreter {
         let startVal = try start.map { try evaluateExpression($0, env: env) }
         let stopVal = try stop.map { try evaluateExpression($0, env: env) }
         let stepVal = try step.map { try evaluateExpression($0, env: env) }
+
+        var value = value
+        if case let .object(object) = value, Filters.isGroup(object) {
+            value = .array(Array(object.values))
+        }
 
         // Python slices sequences by integers and `none`, and refuses anything else.
         guard value.isArray || value.isString else {

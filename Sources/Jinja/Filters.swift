@@ -181,7 +181,7 @@ public enum Filters {
     }
 
     /// The items Jinja2 iterates over: an array's elements, a string's characters,
-    /// or a mapping's keys. Other values have none.
+    /// a mapping's keys, or the two values of a group from `groupby`. Other values have none.
     static func iterableItems(_ value: Value) throws -> [Value]? {
         switch value {
         case let .array(items):
@@ -190,7 +190,7 @@ public enum Filters {
             return str.map { .string(String($0)) }
         case let .object(dict):
             try Namespace.requireMapping(dict)
-            return dict.keys.map(Value.init)
+            return isGroup(dict) ? Array(dict.values) : dict.keys.map(Value.init)
         case .undefined:
             // Jinja2's `Undefined` iterates as an empty sequence.
             return []
@@ -1283,9 +1283,8 @@ public enum Filters {
             return .array(arr)
         case let .string(str):
             return .array(str.map { .string(String($0)) })
-        case let .object(dict):
-            try Namespace.requireMapping(dict)
-            return .array(dict.keys.map(Value.init))
+        case .object:
+            return .array(try iterableItems(value) ?? [])
         default:
             return .array([])
         }

@@ -212,4 +212,31 @@ struct FilterResultTests {
     func urls(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let groupItemsCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{% for g in d|groupby('a') %}{{ g|length }}{{ g|list }}{{ g|last }}{{ g[0] }}{{ g[1] }}{{ g[-1] }}{{ g[2] }}{{ g.grouper }}{% for x in g %}[{{ x }}]{% endfor %}{{ g|first }}{{ g|reverse|list }}{% endfor %}",
+            context: #"{"d":[{"a":2},{"a":1}]}"#,
+            output:
+                "2[1, [{'a': 1}]][{'a': 1}]1[{'a': 1}][{'a': 1}]1[1][[{'a': 1}]]1[[{'a': 1}], 1]2[2, [{'a': 2}]][{'a': 2}]2[{'a': 2}][{'a': 2}]2[2][[{'a': 2}]]2[[{'a': 2}], 2]"
+        ),
+        Jinja2Case(
+            template:
+                "{% for g in d|groupby('a') %}{{ g[:1]|join }}|{{ g[1:]|length }}|{{ g[::-1]|last }}|{{ g[5:]|length }}{% endfor %}",
+            context: #"{"d": [{"a": 3}]}"#,
+            output: "3|1|3|0"
+        ),
+        Jinja2Case(
+            template:
+                "{% for g in d|groupby('a') %}{% set k, v = g %}{{ k }}{{ v }}{{ g|map('string')|join('|') }}{% endfor %}",
+            context: #"{"d":[{"a":2},{"a":1}]}"#,
+            output: "1[{'a': 1}]1|[{'a': 1}]2[{'a': 2}]2|[{'a': 2}]"
+        ),
+    ]
+
+    @Test("the items of a group", arguments: groupItemsCases)
+    func groupItems(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }
