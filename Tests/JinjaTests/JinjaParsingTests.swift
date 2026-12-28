@@ -108,6 +108,69 @@ struct JinjaParsingTests {
         try c.check()
     }
 
+    static let dictionaryKeyCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{% set roles = {'user': 'U', extra_role: 'E'} %}{{ roles[message.role] }}",
+            context: #"{"message": {"role": "user"}}"#,
+            output: "U"
+        ),
+        Jinja2Case(
+            template:
+                "{% set roles = {'user': 'U', extra_role: 'E'} %}{{ roles[message.role] }}",
+            context: #"{"message": {"role": "user"}, "extra_role": null}"#,
+            output: "U"
+        ),
+        Jinja2Case(
+            template:
+                "{% set roles = {'user': 'U', extra_role: 'E'} %}{{ roles[message.role] }}",
+            context: #"{"message": {"role": "user"}, "extra_role": 1.5}"#,
+            output: "U"
+        ),
+        Jinja2Case(
+            template:
+                "{% set roles = {'user': 'U', extra_role: 'E'} %}{{ roles[message.role] }}{{ roles[1] }}",
+            context: #"{"message": {"role": "user"}, "extra_role": 1.0}"#,
+            output: "UE"
+        ),
+        Jinja2Case(
+            template:
+                "{% set roles = {'user': 'U', extra_role: 'E'} %}{{ roles[message.role] }}{{ roles[1] }}",
+            context: #"{"message": {"role": "user"}, "extra_role": true}"#,
+            output: "UE"
+        ),
+        Jinja2Case(
+            template:
+                "{% macro m() %}{% endmacro %}{% set n = namespace() %}{{ {m: 1, n: 2, 'a': 3}['a'] }}",
+            context: #"{}"#,
+            output: "3"
+        ),
+        Jinja2Case(
+            template:
+                "{{ {true: 't', false: 'f'}[1] }}{{ {1.0: 'a'}[1] }}{{ {'a' ~ 'b': 1}['ab'] }}{{ {x.y: 1}['z'] }}{{ {-1: 2}[-1] }}{{ {none: 1, 'a': 2}['a'] }}",
+            context: #"{"x": {"y": "z"}}"#,
+            output: "ta1122"
+        ),
+    ]
+
+    @Test("Keys of a dictionary literal", arguments: dictionaryKeyCases)
+    func dictionaryKey(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    /// Jinja2 raises `TypeError`, because these keys aren't hashable.
+    @Test("A list or a dictionary can't be a key", arguments: ["{{ {[1]: 2} }}", "{{ {{}: 2} }}", "{{ {list: 2} }}"])
+    func unhashableKey(source: String) {
+        #expect(throws: JinjaError.self) { try Template(source).render(["list": [1]]) }
+    }
+
+    /// Jinja2 keeps the entry, and prints `2`, `{None: 'E', 'a': 1}`, and `[None, 'a']`.
+    @Test("An object leaves out an entry whose key it can't hold")
+    func unsupportedKey() throws {
+        let source = "{% set d = {k: 'E', 'a': 1} %}{{ d|length }}{{ d }}{{ d|list }}{{ d[k] is undefined }}"
+        #expect(try Template(source).render(["k": .null]) == "1{'a': 1}['a']True")
+    }
+
     static let keywordOrderCases: [Jinja2Case] = [
         Jinja2Case(
             template: "{{ dict(b=1, a=2, c=3) }}{{ dict(z=1, a=2)|tojson }}",

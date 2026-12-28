@@ -682,36 +682,7 @@ struct Parser: Sendable {
             var pairs: [Expression.Pair] = []
             if !check(.closeBrace) {
                 repeat {
-                    let key: Expression
-                    if check(.string) {
-                        let keyToken = try consume(
-                            .string,
-                            message: "Expected string literal for object key."
-                        )
-                        key = .string(String(keyToken.value))
-                    } else if check(.identifier) {
-                        let keyToken = try consume(
-                            .identifier,
-                            message: "Expected identifier for object key."
-                        )
-                        // As in Python, the key is the value of the variable.
-                        key = .identifier(String(keyToken.value))
-                    } else if check(.number) {
-                        let keyToken = try consume(
-                            .number,
-                            message: "Expected number for object key."
-                        )
-                        guard !keyToken.value.contains(".") else {
-                            throw JinjaError.parser(
-                                "Expected integer for numeric object key. Got \(describe(keyToken)) instead."
-                            )
-                        }
-                        key = .integer(try parseIntegerLiteral(keyToken))
-                    } else {
-                        throw JinjaError.parser(
-                            "Expected string literal, identifier, or integer for object key. Got \(describe(peek())) instead."
-                        )
-                    }
+                    let key = try parseExpression()
                     try consume(.colon, message: "Expected ':' after object key.")
                     pairs.append(.init(key: key, value: try parseExpression()))
                     if !check(.closeBrace) && !match(.comma) {

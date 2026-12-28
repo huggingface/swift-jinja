@@ -330,11 +330,9 @@ enum Interpreter {
         case let .object(pairs):
             var dict = OrderedDictionary<ObjectKey, Value>(minimumCapacity: pairs.count)
             for pair in pairs {
-                let keyValue = try evaluateExpression(pair.key, env: env)
-                guard let key = ObjectKey(keyValue) else {
-                    throw JinjaError.runtime("Object key must be a string or integer, not \(typeName(of: keyValue))")
-                }
-                dict[key] = try evaluateExpression(pair.value, env: env)
+                let key = try objectKey(for: evaluateExpression(pair.key, env: env))
+                let value = try evaluateExpression(pair.value, env: env)
+                if let key { dict[key] = value }
             }
             return .object(dict)
 
@@ -478,6 +476,24 @@ enum Interpreter {
             throw JinjaError.runtime("Cannot add values of different types (\(left.value) and \(right.value))")
         }
         return (try left.value.add(with: right.value), isStrict)
+    }
+
+    /// The key for a value in an object literal,
+    /// or `nil` for a value that Python accepts as a key but ``ObjectKey`` can't hold.
+    ///
+    /// An undefined value, none, a fraction, and a macro are such values.
+    /// The object leaves out their entries, so that its other entries stay available.
+    ///
+    /// - Throws: `JinjaError.runtime` for a list or a dictionary, which Python refuses as a key.
+    private static func objectKey(for value: Value) throws -> ObjectKey? {
+        switch value {
+        case .array:
+            throw JinjaError.runtime("Object key can't be an array")
+        case .object where value.namespace == nil:
+            throw JinjaError.runtime("Object key can't be an object")
+        default:
+            return ObjectKey(equalTo: value)
+        }
     }
 
     /// Synchronous statement execution with output

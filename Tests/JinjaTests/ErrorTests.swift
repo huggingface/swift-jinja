@@ -45,8 +45,8 @@ struct ErrorTests {
                 "Parser error: Expected '}}' after expression. Got end of input instead."
             ),
             (
-                "{{ {[1]: 2} }}",
-                "Parser error: Expected string literal, identifier, or integer for object key. Got '[' (openBracket) instead."
+                "{{ {'a' 2} }}",
+                "Parser error: Expected ':' after object key. Got '2' (number) instead."
             ),
         ]
     )
