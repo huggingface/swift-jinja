@@ -543,7 +543,7 @@ enum Interpreter {
                     items = dict.map { .array([Value($0.key), $0.value]) }
                 }
             case let .string(str):
-                items = str.map { .string(String($0)) }
+                items = str.pythonItems
             case .undefined:
                 // Jinja2's `Undefined` iterates as an empty sequence.
                 items = []
@@ -970,12 +970,14 @@ enum Interpreter {
             return (Namespace.get(obj)?.attributes ?? obj)[key] ?? .undefined
 
         case let (.string(str), .int(index)):
-            let safeIndex = index < 0 ? str.count + index : index
-            guard safeIndex >= 0 && safeIndex < str.count else {
-                return .undefined
-            }
-            let char = str[str.index(str.startIndex, offsetBy: safeIndex)]
-            return .string(String(char))
+            let scalars = str.unicodeScalars
+            // Offset from the nearer end, without counting the whole string.
+            let position =
+                index < 0
+                ? scalars.index(scalars.endIndex, offsetBy: index, limitedBy: scalars.startIndex)
+                : scalars.index(scalars.startIndex, offsetBy: index, limitedBy: scalars.endIndex)
+            guard let position, position < scalars.endIndex else { return .undefined }
+            return .string(String(scalars[position]))
 
         default:
             return .undefined
@@ -1265,20 +1267,21 @@ enum Interpreter {
             return .array(result)
 
         case .string(let str):
-            let count = str.count
+            let scalars = str.unicodeScalars
+            let count = scalars.count
 
             let (startIdx, stopIdx) = sliceIndices(start: bounds[0], stop: bounds[1], step: step, count: count)
 
             if step == 1 {
-                // A contiguous run of characters; offset each bound once.
+                // A contiguous run of code points; offset each bound once.
                 guard startIdx < stopIdx else { return .string("") }
-                let lower = str.index(str.startIndex, offsetBy: startIdx)
-                let upper = str.index(lower, offsetBy: stopIdx - startIdx)
-                return .string(String(str[lower ..< upper]))
+                let lower = scalars.index(scalars.startIndex, offsetBy: startIdx)
+                let upper = scalars.index(lower, offsetBy: stopIdx - startIdx)
+                return .string(String(scalars[lower ..< upper]))
             }
-            // Index the characters once, instead of offsetting from the start for each.
-            let characters = Array(str)
-            var result = ""
+            // Index the code points once, instead of offsetting from the start for each.
+            let characters = Array(scalars)
+            var result = String.UnicodeScalarView()
             for i in stride(from: startIdx, to: stopIdx, by: step) {
                 if i >= 0 && i < count {
                     result.append(characters[i])

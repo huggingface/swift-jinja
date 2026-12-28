@@ -19,6 +19,11 @@ extension String.UnicodeScalarView {
 }
 
 extension String {
+    /// The code points of the string, each as a string value, as Python iterates a string.
+    var pythonItems: [Value] {
+        unicodeScalars.map { .string(String(Character($0))) }
+    }
+
     /// The length that Python's `len` gives.
     var pythonCount: Int {
         // Each code point has one byte that isn't a continuation byte.
@@ -32,6 +37,11 @@ extension String {
     func isPythonEqual(to other: String) -> Bool {
         // `==` is fast, and false for most strings that differ.
         self == other && utf8.elementsEqual(other.utf8)
+    }
+
+    /// Whether the string sorts before another by code points, as in Python.
+    func isPythonLess(than other: String) -> Bool {
+        utf8.lexicographicallyPrecedes(other.utf8)
     }
 
     /// The first `count` code points.
@@ -56,6 +66,26 @@ extension String {
         }
         parts.append(String(decoding: bytes[start...], as: UTF8.self))
         return parts
+    }
+
+    /// Replaces a string as Python's `str.replace` does.
+    ///
+    /// An empty string is found before each code point and at the end.
+    func pythonReplacing(_ old: String, with new: String, limit: Int?) -> String {
+        guard old.isEmpty else {
+            return pythonSplit(separator: old, limit: limit).joined(separator: new)
+        }
+        var result = String.UnicodeScalarView()
+        var remaining = limit ?? .max
+        for scalar in unicodeScalars {
+            if remaining > 0 {
+                result.append(contentsOf: new.unicodeScalars)
+                remaining -= 1
+            }
+            result.append(scalar)
+        }
+        if remaining > 0 { result.append(contentsOf: new.unicodeScalars) }
+        return String(result)
     }
 
     /// Removes code points from the ends of the string, as Python's `str.strip` does.

@@ -450,7 +450,7 @@ public enum Value: Sendable {
         case let (.double(a), .int(b)):
             return Self.compareExactly(b, a).map { -$0 }
         case let (.string(a), .string(b)):
-            return a < b ? -1 : a > b ? 1 : 0
+            return a.isPythonLess(than: b) ? -1 : b.isPythonLess(than: a) ? 1 : 0
         case (.boolean, .boolean), (.boolean, .int), (.boolean, .double),
             (.int, .boolean), (.double, .boolean):
             // Python orders booleans as the integers 0 and 1.
@@ -498,8 +498,7 @@ public enum Value: Sendable {
             return items.contains { self.canBeSameObject(as: $0) || self.isEquivalent(to: $0) }
         case let .string(str):
             guard case let .string(substr) = self else { return false }
-            guard !substr.isEmpty else { return true }  // '' in 'abc' -> true
-            return str.contains(substr)
+            return str.pythonContains(substr)
         case let .object(dict):
             try Namespace.requireMapping(dict)
             guard let key = ObjectKey(equalTo: self) else { return false }
@@ -520,6 +519,7 @@ public enum Value: Sendable {
         switch (self, other) {
         case let (.double(a), .double(b)) where a.isNaN: b.isNaN
         case let (.string(a), .string(b)): a.isPythonEqual(to: b)
+        case (.object, .object): self == other && isEquivalent(to: other)
         default: self == other
         }
     }
@@ -529,7 +529,8 @@ public enum Value: Sendable {
     /// This is similar to `==`, but compares numbers as Python does:
     /// an `Int` and a `Double` are equivalent if they represent the same number,
     /// and `true` and `false` are equivalent to 1 and 0.
-    /// The order of an object's keys doesn't matter.
+    /// The order of an object's keys doesn't matter,
+    /// and strings are equivalent if they have the same code points.
     ///
     /// - Parameters:
     ///   - other: The value to compare for equivalence.
@@ -545,7 +546,7 @@ public enum Value: Sendable {
         case let (.double(a), .int(b)):
             return Int(exactly: a) == b
         case let (.string(a), .string(b)):
-            return a == b
+            return a.isPythonEqual(to: b)
         case let (.boolean(a), .boolean(b)):
             return a == b
         // Python's `bool` is a subclass of `int`, so `True == 1` and `False == 0.0`.

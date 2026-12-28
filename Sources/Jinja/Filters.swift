@@ -56,7 +56,7 @@ public enum Filters {
 
         switch args.first {
         case let .string(str):
-            return .int(str.count)
+            return .int(str.pythonCount)
         case let .array(arr):
             return .int(arr.count)
         case let .object(obj):
@@ -187,7 +187,7 @@ public enum Filters {
         case let .array(items):
             return items
         case let .string(str):
-            return str.map { .string(String($0)) }
+            return str.pythonItems
         case let .object(dict):
             try Namespace.requireMapping(dict)
             guard !isCycler(dict) else { throw JinjaError.runtime("Cycler is not iterable") }
@@ -221,7 +221,7 @@ public enum Filters {
         case let .array(arr):
             return arr.randomElement() ?? .undefined
         case let .string(str):
-            return str.randomElement().map { .string(String($0)) } ?? .undefined
+            return str.pythonItems.randomElement() ?? .undefined
         case let .object(dict):
             try Namespace.requireMapping(dict)
             if dict.isEmpty { return .undefined }
@@ -251,7 +251,7 @@ public enum Filters {
         )
 
         if case let .string(str) = value {
-            return .string(String(str.reversed()))
+            return .string(String(String.UnicodeScalarView(str.unicodeScalars.reversed())))
         }
         guard let items = try iterableItems(value) else {
             throw JinjaError.runtime("reverse filter requires an iterable value")
@@ -641,19 +641,11 @@ public enum Filters {
             )
         }
 
-        if by == "value" {
-            return try sorted(
-                dict.map { key, value in
-                    (entry: Value.array([Value(key), value]), key: try sortKey(value))
-                }
-            )
-        }
-
-        let sortedPairs = Array(dict).sorted { a, b in
-            let comparison = a.key.compare(b.key, options: caseSensitive ? [] : [.caseInsensitive])
-            return reverse ? comparison == .orderedDescending : comparison == .orderedAscending
-        }
-        return .array(sortedPairs.map { key, value in Value.array([Value(key), value]) })
+        return try sorted(
+            dict.map { key, value in
+                (entry: Value.array([Value(key), value]), key: try sortKey(by == "key" ? Value(key) : value))
+            }
+        )
     }
 
     // MARK: - String Processing Filters
@@ -947,16 +939,13 @@ public enum Filters {
             defaults: ["chars": .null]
         )
 
-        let str = softString(args.first)
-
-        let characterSet: CharacterSet
-        if case let .string(chars) = arguments["chars"], !chars.isEmpty {
-            characterSet = CharacterSet(charactersIn: chars)
-        } else {
-            characterSet = .whitespacesAndNewlines
+        let characters: String?
+        switch arguments["chars"]! {
+        case let .string(chars): characters = chars
+        case .null: characters = nil
+        default: throw JinjaError.runtime("trim filter requires a string or none for chars")
         }
-
-        return .string(str.trimmingCharacters(in: characterSet))
+        return .string(softString(args.first).pythonStripped(characters))
     }
 
     /// Escapes HTML characters (alias for forceescape).
@@ -1109,10 +1098,11 @@ public enum Filters {
 
         let str = softString(args.first)
         // Compare before subtracting, which overflows for the most negative width.
-        if width <= str.count {
+        let count = str.pythonCount
+        if width <= count {
             return .string(str)
         }
-        let padCount = width - str.count
+        let padCount = width - count
         let padding = try repeatedString(" ", count: padCount)
         // Python puts an odd space on the left if the width is also odd, or else on the right.
         let left = padCount / 2 + (padCount & width & 1)
@@ -1217,7 +1207,7 @@ public enum Filters {
         case let .array(arr):
             return .array(arr)
         case let .string(str):
-            return .array(str.map { .string(String($0)) })
+            return .array(str.pythonItems)
         case .object:
             return .array(try iterableItems(value) ?? [])
         default:
@@ -1419,47 +1409,7 @@ public enum Filters {
             count = nil
         }
 
-        // Special case: replacing empty string inserts at character boundaries
-        if old.isEmpty {
-            var result = ""
-            var replacements = 0
-
-            // Insert at the beginning
-            if count == nil || replacements < count! {
-                result += new
-                replacements += 1
-            }
-
-            // Insert between each character
-            for char in str {
-                result += String(char)
-                if count == nil || replacements < count! {
-                    result += new
-                    replacements += 1
-                }
-            }
-
-            return .string(result)
-        }
-
-        // Regular case: replace occurrences of the substring
-        var result = ""
-        var remaining = str
-        var replacements = 0
-
-        while let range = remaining.range(of: old) {
-            if let count = count, replacements >= count {
-                break
-            }
-
-            result += remaining[..<range.lowerBound]
-            result += new
-            remaining = String(remaining[range.upperBound...])
-            replacements += 1
-        }
-
-        result += remaining
-        return .string(result)
+        return .string(str.pythonReplacing(old, with: new, limit: count))
     }
 
     /// URL encodes a string or object.
@@ -1633,8 +1583,8 @@ public enum Filters {
         }
 
         // Jinja2 asserts these before it truncates.
-        guard length >= end.count else {
-            throw JinjaError.runtime("expected length >= \(end.count), got \(length)")
+        guard length >= end.pythonCount else {
+            throw JinjaError.runtime("expected length >= \(end.pythonCount), got \(length)")
         }
         guard leeway >= 0 else {
             throw JinjaError.runtime("expected leeway >= 0, got \(leeway)")
@@ -1645,7 +1595,7 @@ public enum Filters {
         let count: Int
         switch value {
         case let .string(str):
-            count = str.count
+            count = str.pythonCount
         case let .array(items):
             count = items.count
         case let .object(dict):
@@ -1669,9 +1619,9 @@ public enum Filters {
         }
 
         // Like Jinja2, count `end` in the length, and drop a word that is cut off.
-        let truncated = str.prefix(length - end.count)
-        if !killwords, let lastSpace = truncated.lastIndex(of: " ") {
-            return .string(truncated[..<lastSpace] + end)
+        var truncated = str.pythonPrefix(length - end.pythonCount)
+        if !killwords, let lastSpace = truncated.unicodeScalars.lastIndex(of: " ") {
+            truncated = String(truncated.unicodeScalars[..<lastSpace])
         }
         return .string(truncated + end)
     }
@@ -2124,7 +2074,7 @@ private func attributeGetter(
 /// Lowercases a string and returns any other value unchanged, as Jinja2's `ignore_case` does.
 private func ignoringCase(_ value: Value) -> Value {
     guard case let .string(string) = value else { return value }
-    return .string(string.lowercased())
+    return .string(PropertyMembers.lower(string))
 }
 
 /// Returns a sort key function that matches Jinja2's `make_multi_attrgetter`.
@@ -2206,6 +2156,9 @@ private func pythonSetKey(_ value: Value) -> Value {
         return value.booleanAsInt
     case let .double(double):
         return Int(exactly: double).map(Value.int) ?? value
+    case let .string(string) where string.utf8.contains(where: { $0 >= 0x80 }):
+        // Python doesn't equate a precomposed character with its decomposed form.
+        return .array([.undefined] + string.unicodeScalars.map { .int(Int($0.value)) })
     case let .array(items):
         return .array(items.map(pythonSetKey))
     case let .object(object) where Namespace.get(object) == nil:

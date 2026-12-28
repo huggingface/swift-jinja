@@ -103,18 +103,18 @@ enum PropertyMembers {
                     parameters: ["chars"],
                     defaults: ["chars": .null]
                 )
-                let characterSet: CharacterSet
+                let characters: String?
                 switch arguments["chars"] {
                 case let .string(chars):
-                    characterSet = CharacterSet(charactersIn: chars)
+                    characters = chars
                 case .null, .none:
-                    characterSet = .whitespacesAndNewlines
+                    characters = nil
                 default:
                     throw JinjaError.runtime(
                         "strip() chars argument must be a string or null"
                     )
                 }
-                return .string(str.trimmingCharacters(in: characterSet))
+                return .string(str.pythonStripped(characters))
             }
         case "lstrip":
             return .function { args, kwargs, _ in
@@ -129,24 +129,18 @@ enum PropertyMembers {
                     parameters: ["chars"],
                     defaults: ["chars": .null]
                 )
-                let characterSet: CharacterSet
+                let characters: String?
                 switch arguments["chars"] {
                 case let .string(chars):
-                    characterSet = CharacterSet(charactersIn: chars)
+                    characters = chars
                 case .null, .none:
-                    characterSet = .whitespacesAndNewlines
+                    characters = nil
                 default:
                     throw JinjaError.runtime(
                         "lstrip() chars argument must be a string or null"
                     )
                 }
-                return .string(
-                    String(
-                        String.UnicodeScalarView(
-                            str.unicodeScalars.drop(while: characterSet.contains)
-                        )
-                    )
-                )
+                return .string(str.pythonStripped(characters, end: false))
             }
         case "rstrip":
             return .function { args, kwargs, _ in
@@ -161,25 +155,18 @@ enum PropertyMembers {
                     parameters: ["chars"],
                     defaults: ["chars": .null]
                 )
-                let characterSet: CharacterSet
+                let characters: String?
                 switch arguments["chars"] {
                 case let .string(chars):
-                    characterSet = CharacterSet(charactersIn: chars)
+                    characters = chars
                 case .null, .none:
-                    characterSet = .whitespacesAndNewlines
+                    characters = nil
                 default:
                     throw JinjaError.runtime(
                         "rstrip() chars argument must be a string or null"
                     )
                 }
-                return .string(
-                    String(
-                        String.UnicodeScalarView(
-                            str.unicodeScalars.reversed().drop(while: characterSet.contains)
-                                .reversed()
-                        )
-                    )
-                )
+                return .string(str.pythonStripped(characters, start: false))
             }
         case "split":
             return .function { args, kwargs, _ in
@@ -226,13 +213,7 @@ enum PropertyMembers {
                     return count
                 }()
 
-                let result = replace(
-                    string: str,
-                    old: old,
-                    new: new,
-                    maxReplacements: maxReplacements
-                )
-                return .string(result)
+                return .string(str.pythonReplacing(old, with: new, limit: maxReplacements))
             }
         case "startswith":
             return .function { args, kwargs, _ in
@@ -265,7 +246,7 @@ enum PropertyMembers {
                 case let .array(array):
                     items = array
                 case let .string(string):
-                    items = string.unicodeScalars.map { .string(String($0)) }
+                    items = string.pythonItems
                 case let .object(object):
                     try Namespace.requireMapping(object)
                     items = object.keys.map(Value.init)
@@ -398,27 +379,9 @@ enum PropertyMembers {
 ///   - limit: Maximum number of splits to perform (nil for unlimited)
 /// - Returns: Array of string components
 private func split(string: String, separator: String?, limit: Int?) -> [String] {
-    if let separator = separator {
-        if let limit = limit {
-            // Split with limit: split at most 'limit' times
-            var components: [String] = []
-            var remaining = string
-            var splits = 0
-
-            while splits < limit, let range = remaining.range(of: separator) {
-                components.append(String(remaining[..<range.lowerBound]))
-                remaining = String(remaining[range.upperBound...])
-                splits += 1
-            }
-            // Add the remainder
-            components.append(remaining)
-            return components
-        } else {
-            return string.components(separatedBy: separator)
-        }
-    } else {
-        return splitOnWhitespace(string: string, limit: limit)
-    }
+    guard let separator else { return splitOnWhitespace(string: string, limit: limit) }
+    // Python rejects an empty separator.
+    return separator.isEmpty ? [string] : string.pythonSplit(separator: separator, limit: limit)
 }
 
 /// Splits a string on runs of whitespace the way Python's `str.split()` does.
@@ -446,54 +409,4 @@ private func splitOnWhitespace(string: String, limit: Int?) -> [String] {
         components.append(String(String.UnicodeScalarView(scalars[start ..< index])))
     }
     return components
-}
-
-/// Replaces occurrences of old string with new string, optionally limiting replacements.
-/// - Parameters:
-///   - string: The string to perform replacements on
-///   - old: The substring to replace
-///   - new: The replacement string
-///   - maxReplacements: Maximum number of replacements (nil for unlimited)
-/// - Returns: The string with replacements made
-private func replace(string: String, old: String, new: String, maxReplacements: Int?)
-    -> String
-{
-    // Special case: replacing empty string inserts at character boundaries
-    if old.isEmpty {
-        var result = ""
-        var replacements = 0
-        for char in string {
-            if let count = maxReplacements, replacements >= count {
-                result += String(char)
-            } else {
-                result += new + String(char)
-                replacements += 1
-            }
-        }
-        // Add final replacement if we haven't hit the count limit
-        if maxReplacements == nil || replacements < maxReplacements! {
-            result += new
-        }
-        return result
-    }
-
-    if let count = maxReplacements {
-        // Replace only the first 'count' occurrences,
-        // searching after each replacement so that `new` isn't searched again.
-        var result = ""
-        var searchStart = string.startIndex
-        var replacements = 0
-        while replacements < count,
-            let range = string.range(of: old, range: searchStart ..< string.endIndex)
-        {
-            result += string[searchStart ..< range.lowerBound]
-            result += new
-            searchStart = range.upperBound
-            replacements += 1
-        }
-        result += string[searchStart...]
-        return result
-    } else {
-        return string.replacingOccurrences(of: old, with: new)
-    }
 }
