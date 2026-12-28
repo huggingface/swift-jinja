@@ -606,13 +606,14 @@ enum Interpreter {
             try assign(target: target, value: assigned, env: env)
 
         case let .macro(name, parameters, defaults, body):
-            try registerMacro(
-                name: name,
-                parameters: parameters,
-                defaults: defaults,
-                body: body,
-                env: env
-            )
+            var macro = Macro(name: name, parameters: parameters, defaults: defaults, body: body)
+            macro.scope = Macro.Scope(env)
+            env[name] = .macro(macro)
+
+        case let .reserve(names):
+            for name in names {
+                env[name] = .undefined
+            }
 
         case let .program(nodes):
             try interpret(nodes, env: env, into: &buffer)
@@ -686,44 +687,10 @@ enum Interpreter {
             // so assignments in the body stay local to it.
             try interpret(body, env: Environment(parent: env), into: &buffer)
 
-        case .reserve:
-            try executeStatement(statement, env: env)
-
         case .break:
             throw ControlFlow.break
         case .continue:
             throw ControlFlow.continue
-        }
-    }
-
-    static func executeStatement(_ statement: Statement, env: Environment) throws {
-        switch statement {
-        case let .set(target, value, filters, body):
-            let assigned: Value
-            if let value {
-                assigned = try evaluateExpression(value, env: env)
-            } else {
-                assigned = try evaluateBlock(body, filters: filters, env: env)
-            }
-            try assign(target: target, value: assigned, env: env)
-
-        case let .macro(name, parameters, defaults, body):
-            try registerMacro(
-                name: name,
-                parameters: parameters,
-                defaults: defaults,
-                body: body,
-                env: env
-            )
-
-        case let .reserve(names):
-            for name in names {
-                env[name] = .undefined
-            }
-
-        // These statements do not produce output directly or are handled elsewhere.
-        case .if, .for, .program, .break, .continue, .call, .filter, .generation:
-            break
         }
     }
 
@@ -826,18 +793,6 @@ enum Interpreter {
     }
 
     // MARK: -
-
-    static func registerMacro(
-        name: String,
-        parameters: [String],
-        defaults: OrderedDictionary<String, Expression>,
-        body: [Node],
-        env: Environment
-    ) throws {
-        var macro = Macro(name: name, parameters: parameters, defaults: defaults, body: body)
-        macro.scope = Macro.Scope(env)
-        env[name] = .macro(macro)
-    }
 
     /// Returns the call depth for an invocation from the given environment.
     ///
