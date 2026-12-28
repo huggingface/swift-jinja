@@ -391,7 +391,7 @@ private struct FormatSpec {
             throw error("Unknown format code '\(type)' for object of type 'float'")
         }
         var isNegative = isNegative(double)
-        if avoidsNegativeZero, isNegative, !text.contains(where: { ("1" ... "9").contains($0) || $0 == "i" }) {
+        if avoidsNegativeZero, magnitude.isFinite, !text.contains(where: { ("1" ... "9").contains($0) }) {
             isNegative = false
         }
         let digits = text.prefix { ("0" ... "9").contains($0) }

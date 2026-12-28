@@ -61,6 +61,12 @@ struct NumberFormatTests {
                 #"{"i": -1234567, "n": 255, "f": -2.675, "g": 1234567.891, "t": 1e-05, "z": -0.0, "b": true, "s": "n\u00e9"}"#,
             output: "   n\u{E9}|n\u{E9}   |n|x|\u{FF}| -2.7%|1"
         ),
+        Jinja2Case(
+            template:
+                "{{ '{:zF}|{:zE}|{:zG}|{:zf}|{:z.1f}|{:z.0e}'.format(x|float, x|float, x|float, x|float, -0.01, -0.0) }}",
+            context: #"{"x":"-inf"}"#,
+            output: "-INF|-INF|-INF|-inf|0.0|0e+00"
+        ),
     ]
 
     @Test("format specs and percent formats", arguments: numberFormatsCases)
