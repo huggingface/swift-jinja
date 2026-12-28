@@ -856,13 +856,6 @@ public enum Filters {
         } else {
             width = 79
         }
-        // Python's `textwrap` raises for a width below 1 when there is a line to wrap.
-        if width <= 0, !str.isEmpty {
-            throw JinjaError.runtime("invalid width \(width) (must be > 0)")
-        }
-        let breakLongWords = arguments["break_long_words"]!.isTruthy
-        let breakOnHyphens = arguments["break_on_hyphens"]!.isTruthy
-
         let wrapstring: String
         if case let .string(value) = arguments["wrapstring"] {
             wrapstring = value
@@ -870,72 +863,13 @@ public enum Filters {
             wrapstring = "\n"
         }
 
-        var lines = [String]()
-        let paragraphs = str.components(separatedBy: .newlines)
-        for paragraph in paragraphs {
-            var line = ""
-            let words = paragraph.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-
-            func flushLine() {
-                if !line.isEmpty {
-                    lines.append(line)
-                    line = ""
-                }
-            }
-
-            func splitToken(_ token: String) -> [String] {
-                if !breakLongWords || token.count <= width {
-                    return [token]
-                }
-
-                var parts = [String]()
-                let segments: [String]
-                if breakOnHyphens, token.contains("-") {
-                    let raw = token.split(separator: "-", omittingEmptySubsequences: false)
-                    segments = raw.enumerated().map { index, segment in
-                        if index < raw.count - 1 {
-                            return "\(segment)-"
-                        }
-                        return String(segment)
-                    }
-                } else {
-                    segments = [token]
-                }
-
-                for segment in segments {
-                    if segment.count <= width {
-                        parts.append(segment)
-                    } else {
-                        var startIndex = segment.startIndex
-                        while startIndex < segment.endIndex {
-                            let endIndex =
-                                segment.index(
-                                    startIndex,
-                                    offsetBy: width,
-                                    limitedBy: segment.endIndex
-                                ) ?? segment.endIndex
-                            parts.append(String(segment[startIndex ..< endIndex]))
-                            startIndex = endIndex
-                        }
-                    }
-                }
-                return parts
-            }
-
-            for word in words {
-                for token in splitToken(word) {
-                    if line.isEmpty {
-                        line = token
-                    } else if line.count + token.count + 1 <= width {
-                        line += " \(token)"
-                    } else {
-                        flushLine()
-                        line = token
-                    }
-                }
-            }
-
-            flushLine()
+        let lines = try pythonSplitLines(str).map { line in
+            try pythonTextWrap(
+                line,
+                width: width,
+                breakLongWords: arguments["break_long_words"]!.isTruthy,
+                breakOnHyphens: arguments["break_on_hyphens"]!.isTruthy
+            ).joined(separator: wrapstring)
         }
         return .string(lines.joined(separator: wrapstring))
     }

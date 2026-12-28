@@ -1,0 +1,35 @@
+import Testing
+
+@testable import Jinja
+
+/// Templates with the results that Jinja2 3.1.6 gives for them; see ``Jinja2Case``.
+@Suite("Filters like Jinja2")
+struct FilterResultTests {
+    static let wordWrappingCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ s|wordwrap(12) }}|{{ s|wordwrap(5) }}|{{ s|wordwrap(5, false) }}",
+            context: #"{"s": "well-known  e-mail--addresses supercalifragilistic\\n\\n -- x"}"#,
+            output:
+                "well-known\ne-mail--\naddresses su\npercalifragi\nlistic\\n\\n\n-- x|well-\nknown\ne-\nmail\n--add\nresse\ns sup\nercal\nifrag\nilist\nic\\n\\\nn --\nx|well-\nknown\ne-mail\n--\naddresses\nsupercalifragilistic\\n\\n\n-- x"
+        ),
+        Jinja2Case(
+            template: "{{ s|wordwrap(9, break_on_hyphens=false) }}|{{ s|wordwrap(4, wrapstring='/') }}",
+            context: #"{"s": "one-two-three four\\u00a0five"}"#,
+            output: "one-two-t\nhree four\n\\u00a0fiv\ne|one-/two-/thre/e fo/ur\\u/00a0/five"
+        ),
+        Jinja2Case(
+            template: "{{ s|wordwrap }}|{{ '   '|wordwrap(2) }}|{{ '    a'|wordwrap(3) }}",
+            context: #"{"s": "\u00a0n\u2028b"}"#,
+            output: "\u{A0}n\nb|| a"
+        ),
+        Jinja2Case(
+            template: #"{{ '{"content": ["<b>&am"]}'|wordwrap(10) }}"#,
+            output: "{\"content\"\n: [\"<b>&am\n\"]}"
+        ),
+    ]
+
+    @Test("wordwrap", arguments: wordWrappingCases)
+    func wordWrapping(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+}
