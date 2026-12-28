@@ -415,21 +415,21 @@ enum Lexer: Sendable {
 
             if char == "\\" {
                 pos = source.index(after: pos)
-                if pos < source.endIndex {
-                    let escaped = source[pos]
-                    switch escaped {
-                    case "n": value += "\n"
-                    case "t": value += "\t"
-                    case "r": value += "\r"
-                    case "b": value += "\u{8}"  // backspace
-                    case "f": value += "\u{C}"  // form feed
-                    case "v": value += "\u{B}"  // vertical tab
-                    case "\\": value += "\\"
-                    case "\"": value += "\""
-                    case "'": value += "'"
-                    default:
-                        value += String(escaped)
-                    }
+                // A backslash can be the last character of the source.
+                guard pos < source.endIndex else { break }
+                let escaped = source[pos]
+                switch escaped {
+                case "n": value += "\n"
+                case "t": value += "\t"
+                case "r": value += "\r"
+                case "b": value += "\u{8}"  // backspace
+                case "f": value += "\u{C}"  // form feed
+                case "v": value += "\u{B}"  // vertical tab
+                case "\\": value += "\\"
+                case "\"": value += "\""
+                case "'": value += "'"
+                default:
+                    value += String(escaped)
                 }
             } else {
                 value += String(char)
