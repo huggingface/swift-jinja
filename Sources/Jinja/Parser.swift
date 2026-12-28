@@ -9,8 +9,14 @@ struct Parser: Sendable {
     private let tokens: [Token]
     private var current: Int = 0
 
-    /// The number of statements, expressions, and operators around the current position.
+    /// The number of statements and expressions around the current position,
+    /// which are the calls that the parser makes inside each other.
     private var depth = 0
+
+    /// The height of the tallest syntax tree that the function in progress has parsed so far.
+    ///
+    /// A chain such as `a + b + c` adds a level for each operator without adding to ``depth``.
+    private var height = 0
 
     /// The deepest nesting that the parser accepts.
     ///
@@ -64,9 +70,27 @@ struct Parser: Sendable {
         depth += 1
     }
 
+    /// Records that a new node contains the syntax that the function in progress has parsed so far.
+    ///
+    /// Each function that calls this measures only its own syntax:
+    /// it starts with a ``height`` of zero, and merges the result with the siblings before it.
+    ///
+    /// - Throws: `JinjaError.parser` if the syntax is nested too deeply.
+    private mutating func grow() throws {
+        guard height < Self.maximumDepth else {
+            throw JinjaError.parser("Template is nested more than \(Self.maximumDepth) levels deep")
+        }
+        height += 1
+    }
+
     // MARK: - Node Parsing
 
     private mutating func parseNode() throws -> Node {
+        let outerDepth = depth
+        defer { depth = outerDepth }
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         let token = peek()
 
         switch token.kind {
@@ -86,7 +110,9 @@ struct Parser: Sendable {
 
         case .openStatement:
             try consume(.openStatement, message: "Expected '{%'.")
+            try descend()
             let statement = try parseStatement()
+            try grow()
             return .statement(statement)
 
         default:
@@ -124,9 +150,6 @@ struct Parser: Sendable {
     // MARK: - Statement Parsing
 
     private mutating func parseStatement() throws -> Statement {
-        let outerDepth = depth
-        defer { depth = outerDepth }
-        try descend()
         let keywordToken = peek()
 
         switch keywordToken.kind {
@@ -351,13 +374,16 @@ struct Parser: Sendable {
     }
 
     private mutating func parseTernary() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         var expr = try parseOr()
 
         // As in Jinja2, `a if b if c` is `(a if b) if c`.
         while match(.if) {
             let test = try parseOr()
             let alternate = match(.else) ? try parseExpression() : nil
-            try descend()
+            try grow()
             expr = .ternary(expr, test: test, alternate: alternate)
         }
 
@@ -365,20 +391,26 @@ struct Parser: Sendable {
     }
 
     private mutating func parseOr() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         var expr = try parseAnd()
         while match(.or) {
             let right = try parseAnd()
-            try descend()
+            try grow()
             expr = .binary(.or, expr, right)
         }
         return expr
     }
 
     private mutating func parseAnd() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         var expr = try parseNot()
         while match(.and) {
             let right = try parseNot()
-            try descend()
+            try grow()
             expr = .binary(.and, expr, right)
         }
         return expr
@@ -387,15 +419,22 @@ struct Parser: Sendable {
     private mutating func parseNot() throws -> Expression {
         let outerDepth = depth
         defer { depth = outerDepth }
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         if match(.not) {
             try descend()
             let expr = try parseNot()
+            try grow()
             return .unary(.not, expr)
         }
         return try parseComparison()
     }
 
     private mutating func parseComparison() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         let first = try parseTerm()
         var comparisons: [Expression.Comparison] = []
         while true {
@@ -425,23 +464,28 @@ struct Parser: Sendable {
         case 0:
             return first
         case 1:
+            try grow()
             return .binary(comparisons[0].op, first, comparisons[0].operand)
         default:
+            try grow()
             // `a < b < c` means `a < b and b < c`, as in Python.
             return .comparison(first, comparisons)
         }
     }
 
     private mutating func parseTerm() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         var expr = try parseConcat()
         while true {
             if match(.plus) {
                 let right = try parseConcat()
-                try descend()
+                try grow()
                 expr = .binary(.add, expr, right)
             } else if match(.minus) {
                 let right = try parseConcat()
-                try descend()
+                try grow()
                 expr = .binary(.subtract, expr, right)
             } else {
                 break
@@ -451,33 +495,39 @@ struct Parser: Sendable {
     }
 
     private mutating func parseConcat() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         var expr = try parseFactor()
         while match(.concat) {
             let right = try parseFactor()
-            try descend()
+            try grow()
             expr = .binary(.concat, expr, right)
         }
         return expr
     }
 
     private mutating func parseFactor() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         var expr = try parseExponent()
         while true {
             if match(.multiply) {
                 let right = try parseExponent()
-                try descend()
+                try grow()
                 expr = .binary(.multiply, expr, right)
             } else if match(.divide) {
                 let right = try parseExponent()
-                try descend()
+                try grow()
                 expr = .binary(.divide, expr, right)
             } else if match(.floorDivide) {
                 let right = try parseExponent()
-                try descend()
+                try grow()
                 expr = .binary(.floorDivide, expr, right)
             } else if match(.modulo) {
                 let right = try parseExponent()
-                try descend()
+                try grow()
                 expr = .binary(.modulo, expr, right)
             } else {
                 break
@@ -487,10 +537,13 @@ struct Parser: Sendable {
     }
 
     private mutating func parseExponent() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         var expr = try parseUnary()
         while match(.power) {
             let right = try parseUnary()
-            try descend()
+            try grow()
             expr = .binary(.power, expr, right)
         }
         return expr
@@ -502,13 +555,18 @@ struct Parser: Sendable {
     private mutating func parseUnary(withFilters: Bool = true) throws -> Expression {
         let outerDepth = depth
         defer { depth = outerDepth }
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         var expr: Expression
         if match(.minus) {
             try descend()
             expr = .unary(.minus, try parseUnary(withFilters: false))
+            try grow()
         } else if match(.plus) {
             try descend()
             expr = .unary(.plus, try parseUnary(withFilters: false))
+            try grow()
         } else {
             expr = try parseAccess()
         }
@@ -520,16 +578,16 @@ struct Parser: Sendable {
         while true {
             if match(.pipe) {
                 let filter = try parseFilterCall()
-                try descend()
+                try grow()
                 expr = .filter(expr, filter.name, filter.arguments, filter.keywordArguments)
             } else if match(.is) {
-                try descend()
                 expr = try parseTest(expr)
+                try grow()
             } else if match(.openParen) {
                 // As in Jinja2, the result of a filter or test can be called.
                 let (args, kwargs) = try parseArguments()
                 try consume(.closeParen, message: "Expected ')' after arguments.")
-                try descend()
+                try grow()
                 expr = .call(expr, args, kwargs)
             } else {
                 break
@@ -586,6 +644,9 @@ struct Parser: Sendable {
     }
 
     private mutating func parseAccess() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         var expr = try parsePrimary()
 
         while true {
@@ -593,11 +654,11 @@ struct Parser: Sendable {
                 if check(.number) {
                     // As in Jinja2, `foo.0` is `foo[0]`.
                     let index = try consumeIntegerAttribute()
-                    try descend()
+                    try grow()
                     expr = .member(expr, .integer(index), computed: true)
                 } else if check(anyOf: Token.Kind.allowedAsIdentifier) {
                     let name = try consumeIdentifier()
-                    try descend()
+                    try grow()
                     expr = .member(expr, .identifier(name), computed: false)
                 } else {
                     throw JinjaError.parser("Expected identifier or integer after '.' but found \(peek().kind).")
@@ -608,7 +669,7 @@ struct Parser: Sendable {
                 if match(.colon) {
                     let stop = try check(.colon) || check(.closeBracket) ? nil : parseExpression()
                     let step = match(.colon) ? try parseExpression() : nil
-                    try descend()
+                    try grow()
                     expr = .slice(expr, start: start, stop: stop, step: step)
                 } else if let index = start {
                     // As in Jinja2, `x[a, b]` is `x[(a, b)]`.
@@ -616,18 +677,18 @@ struct Parser: Sendable {
                     while match(.comma) {
                         elements.append(try parseExpression())
                     }
-                    try descend()
+                    try grow()
                     expr = .member(expr, elements.count == 1 ? index : .tuple(elements), computed: true)
                 } else {
                     // As in Jinja2, `x[]` is `x[()]`.
-                    try descend()
+                    try grow()
                     expr = .member(expr, .tuple([]), computed: true)
                 }
                 try consume(.closeBracket, message: "Expected ']' after index.")
             } else if match(.openParen) {
                 let (args, kwargs) = try parseArguments()
                 try consume(.closeParen, message: "Expected ')' after arguments.")
-                try descend()
+                try grow()
                 expr = .call(expr, args, kwargs)
             } else {
                 break
@@ -638,6 +699,9 @@ struct Parser: Sendable {
     }
 
     private mutating func parsePrimary() throws -> Expression {
+        let siblingHeight = height
+        height = 0
+        defer { height = max(siblingHeight, height) }
         let token = peek()
         switch token.kind {
         case .string:
@@ -676,6 +740,7 @@ struct Parser: Sendable {
                 } while !check(.closeBracket)
             }
             try consume(.closeBracket, message: "Expected ']' after array literal.")
+            try grow()
             return .array(elements)
         case .openBrace:
             advance()
@@ -691,6 +756,7 @@ struct Parser: Sendable {
                 } while !check(.closeBrace)
             }
             try consume(.closeBrace, message: "Expected '}' after object literal.")
+            try grow()
             return .object(pairs)
         case .openParen:
             advance()
@@ -714,6 +780,7 @@ struct Parser: Sendable {
                 }
 
                 try consume(.closeParen, message: "Expected ')' after tuple.")
+                try grow()
                 return .tuple(expressions)
             } else {
                 try consume(.closeParen, message: "Expected ')' after expression.")
@@ -732,6 +799,7 @@ struct Parser: Sendable {
             advance()
             try descend()
             let expr = try parsePrimary()
+            try grow()
             return .unary(.splat, expr)
         default:
             throw JinjaError.parser("Unexpected token for primary expression: \(token.kind)")

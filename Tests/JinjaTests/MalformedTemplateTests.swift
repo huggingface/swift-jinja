@@ -93,4 +93,23 @@ struct MalformedTemplateTests {
         let list = "{{ [" + String(repeating: "x.a.b|default(1), ", count: 500) + "]|length }}"
         #expect(try await render(list) == "500")
     }
+
+    @Test("Operands beside each other don't add to the depth")
+    func siblingOperands() async throws {
+        #expect(try await render(Nesting(center: "1 * 1", closing: " + 1 * 1").source(depth: 90)) == "91")
+        #expect(try await render(Nesting(center: "not 0", closing: " and 1|int == 2 - 1").source(depth: 90)) == "True")
+        #expect(try await render(Nesting(center: "'a'", closing: " ~ 'b'|upper|lower").source(depth: 90)).count == 91)
+    }
+
+    @Test("A chain adds to the depth of a chain in its first operand")
+    func nestedChains() async throws {
+        let chain = String(repeating: " + 1", count: 40)
+        #expect(try await render("{{ ((1\(chain))\(chain)) }}") == "81")
+        do {
+            let rendered = try await render("{{ (((1\(chain))\(chain))\(chain)) }}")
+            Issue.record("Expected a parser error; rendered \(rendered)")
+        } catch JinjaError.parser(let message) {
+            #expect(message == "Template is nested more than 100 levels deep")
+        }
+    }
 }
