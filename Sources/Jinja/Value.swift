@@ -643,9 +643,9 @@ extension String {
             case quote, "\\":
                 result.append("\\")
                 result.append(scalar)
-            case "\t": result.append(contentsOf: "\\t".unicodeScalars)
-            case "\n": result.append(contentsOf: "\\n".unicodeScalars)
-            case "\r": result.append(contentsOf: "\\r".unicodeScalars)
+            case "\t": result.append(text: "\\t")
+            case "\n": result.append(text: "\\n")
+            case "\r": result.append(text: "\\r")
             case " " ... "~":
                 result.append(scalar)
             default:
@@ -659,9 +659,9 @@ extension String {
                         default: ("\\U", 8)
                         }
                     let hex = String(scalar.value, radix: 16)
-                    result.append(contentsOf: prefix.unicodeScalars)
-                    result.append(contentsOf: String(repeating: "0", count: width - hex.count).unicodeScalars)
-                    result.append(contentsOf: hex.unicodeScalars)
+                    result.append(text: prefix)
+                    result.append(text: String(repeating: "0", count: width - hex.count))
+                    result.append(text: hex)
                 }
             }
         }

@@ -8,6 +8,16 @@ import Foundation
 // Searches read UTF-8, because the bytes of one valid string
 // can only match another at the start of a code point.
 
+extension String.UnicodeScalarView {
+    /// Appends the code points of a string.
+    ///
+    /// `append(contentsOf:)` copies the whole view each time,
+    /// so a loop that calls it takes time that grows with the square of the result.
+    mutating func append(text: String) {
+        for scalar in text.unicodeScalars { append(scalar) }
+    }
+}
+
 extension String {
     /// The length that Python's `len` gives.
     var pythonCount: Int {

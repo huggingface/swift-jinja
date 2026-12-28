@@ -577,9 +577,9 @@ private func pythonFormat(string: String, args: [Value], kwargs: [String: Value]
 
         switch conversion {
         case nil, "s":
-            result.append(contentsOf: pythonStr(value).unicodeScalars)
+            result.append(text: pythonStr(value))
         case "r":
-            result.append(contentsOf: value.pythonRepr.unicodeScalars)
+            result.append(text: value.pythonRepr)
         case let conversion?:
             throw JinjaError.runtime("format() doesn't support the conversion '!\(conversion)'")
         }

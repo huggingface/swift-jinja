@@ -424,7 +424,7 @@ internal func htmlUnescape(_ string: String) -> String {
             }
             let digits = String(String.UnicodeScalarView(scalars[digitsStart ..< end]))
             if end < scalars.count, scalars[end] == ";" { end += 1 }
-            result.append(contentsOf: decodedCharacterReference(Int(digits, radix: radix)).unicodeScalars)
+            result.append(text: decodedCharacterReference(Int(digits, radix: radix)))
             index = end
             continue
         }
@@ -442,7 +442,7 @@ internal func htmlUnescape(_ string: String) -> String {
         }
         if end < scalars.count, scalars[end] == ";" { end += 1 }
         let name = Array(scalars[(index + 1) ..< end])
-        result.append(contentsOf: decodedNamedReference(name).unicodeScalars)
+        result.append(text: decodedNamedReference(name))
         index = end
     }
     return String(result)
