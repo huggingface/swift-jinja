@@ -1402,14 +1402,14 @@ public enum Filters {
 
         // Handle count parameter - can be positional (3rd arg) or named (count=)
         // Like Python's `str.replace`, a negative count replaces every occurrence.
-        let count: Int?
-        if case let .int(c) = arguments["count"], c >= 0 {
-            count = c
-        } else {
-            count = nil
+        let limit: Int?
+        switch arguments["count"]!.booleanAsInt {
+        case .null: limit = nil
+        case let .int(count): limit = count >= 0 ? count : nil
+        default: throw JinjaError.runtime("replace filter requires an integer or none for count")
         }
 
-        return .string(str.pythonReplacing(old, with: new, limit: count))
+        return .string(str.pythonReplacing(old, with: new, limit: limit))
     }
 
     /// URL encodes a string or object.

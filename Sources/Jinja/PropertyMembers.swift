@@ -208,12 +208,11 @@ enum PropertyMembers {
                     throw JinjaError.runtime("replace() requires 'old' and 'new' string arguments")
                 }
 
-                let maxReplacements: Int? = {
-                    guard case let .int(count) = arguments["count"], count >= 0 else { return nil }
-                    return count
-                }()
+                guard case let .int(count) = arguments["count"]!.booleanAsInt else {
+                    throw JinjaError.runtime("replace() requires an integer for count")
+                }
 
-                return .string(str.pythonReplacing(old, with: new, limit: maxReplacements))
+                return .string(str.pythonReplacing(old, with: new, limit: count >= 0 ? count : nil))
             }
         case "startswith":
             return .function { args, kwargs, _ in

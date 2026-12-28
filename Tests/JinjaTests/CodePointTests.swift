@@ -125,4 +125,29 @@ struct CodePointTests {
     func combiningMarks(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let limitsCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ s.replace('e','x',false) }}|{{ s.replace('e','x',true) }}|{{ s.split('e',false) }}|{{ s|replace('e','x',false) }}|{{ s|replace('e','x',true) }}|{{ s|replace('e','x',none) }}",
+            context: #"{"s":"e\u0301e"}"#,
+            output: "e\u{301}e|x\u{301}e|['e\u{301}e']|e\u{301}e|x\u{301}e|x\u{301}x"
+        )
+    ]
+
+    @Test("a Boolean limit is 0 or 1", arguments: limitsCases)
+    func limits(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    @Test(
+        "a limit must be an integer",
+        arguments: [
+            "{{ 'a'|replace('a', 'b', 1.5) }}", "{{ 'a'|replace('a', 'b', '1') }}", "{{ 'a'.replace('a', 'b', 1.5) }}",
+            "{{ 'a'.replace('a', 'b', none) }}",
+        ]
+    )
+    func refusedLimits(_ template: String) {
+        #expect(throws: JinjaError.self) { try Template(template).render([:]) }
+    }
 }
