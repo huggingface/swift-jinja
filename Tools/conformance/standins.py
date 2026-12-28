@@ -16,6 +16,7 @@ Each stand-in has a name, so that a case can be rendered with only some of them:
   markup     Markup is str, so nothing is escaped again or left unescaped
   callable   a function, class, or method prints as [Function]
   loop       `loop` prints as a dictionary of its attributes
+  identity   sameas compares values of the same type, because they have no identity
 
 Seven more stand-ins describe where swift-jinja accepts a template that Jinja2 rejects:
 
@@ -64,6 +65,13 @@ class Tuple(list):
         return hash(tuple(self))
 
 
+class Group(dict):
+    """A dictionary in place of a groupby group, which can still be unpacked."""
+
+    def __iter__(self):
+        return iter(self.values())
+
+
 class Undefined(jinja2.ChainableUndefined):
     def _reject(self):
         raise TypeError("an undefined value is not a number")
@@ -98,7 +106,7 @@ class Converter:
             return str.__str__(value) if "markup" in names else value
         if isinstance(value, _GroupTuple):
             items = self(value.list)
-            return {"grouper": self(value.grouper), "list": items} if "tuple" in names else value
+            return Group(grouper=self(value.grouper), list=items) if "tuple" in names else value
         if isinstance(value, tuple):
             items = [self(item) for item in value]
             return Tuple(items) if "tuple" in names else tuple(items)
@@ -151,6 +159,11 @@ def unique(environment, value, case_sensitive=False, attribute=None):
 
 def round_filter(value, precision=0, method="common"):
     return do_round(value, precision if isinstance(precision, int) else 0, method)
+
+
+def sameas(value, other):
+    return value is other or (
+        type(value) is type(other) and not isinstance(value, runtime.Undefined) and value == other)
 
 
 def lenient(test):
@@ -273,8 +286,11 @@ def install(env, names):
     if "round" in names:
         new.filters["round"] = round_filter
     new.globals.update(env.globals)
+    new.tests = dict(env.tests)
+    if "identity" in names:
+        new.tests["sameas"] = sameas
     if "in" in names:
-        new.tests = {**env.tests, "in": contains}
+        new.tests["in"] = contains
     if "test" in names:
         new.tests = {name: lenient(test) for name, test in new.tests.items()}
     if "callable" in names:

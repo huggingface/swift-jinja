@@ -76,9 +76,12 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ range }}", "callable"),
             ("{{ (namespace ~ 'x')|length }}", "callable"),
             ("{% for x in [1] %}{{ loop }}{% endfor %}", "loop"),
+            ("{% for k, v in [{'a': 1}]|groupby('a') %}{{ (k, v) }}{% endfor %}", "tuple"),
+            ("{{ x is sameas y }}", "identity"),
+            ("{% if (d|items)[0] %}{{ 1|list }}{% endif %}", "branch+filter-value"),
             ("{{ (1, range(2)) }}", "tuple+range"),
         ]:
-            self.assertLabel(template, ("a", label), {"d": {"a": 1}})
+            self.assertLabel(template, ("a", label), {"d": {"a": 1}, "x": [], "y": []})
 
     def test_failure_from_a_missing_type(self):
         # A generator is true in Jinja2 even if it has no items.

@@ -46,6 +46,7 @@ STANDINS = {
     "markup": "Markup is a string",
     "callable": "a function, class, or method prints as [Function]",
     "loop": "`loop` prints as a dictionary",
+    "identity": "sameas compares values of the same type",
     "undefined": "an attribute or item of an undefined value is undefined, not an error",
     "str-add": "`+` between a string and another value joins them",
     "in": "`in` is false if the container can't hold the value",
@@ -96,13 +97,15 @@ def label(case, jr, sr, cls):
         for key, _description, pattern in FAILURES:
             if re.match(pattern, sr["error"]):
                 return key
-    if cls == "c" and "relaxed_error" in jr:
+    if "relaxed_error" in jr:
         for key, _description, pattern in LENIENCIES:
             if re.match(pattern, jr["relaxed_error"]):
-                return key
+                # If Jinja2 renders the template without stand-ins,
+                # a missing type leads to a branch that only swift-jinja accepts.
+                return key if cls == "c" else f"branch+{key}"
     return None
 
 
 def describe():
     """The description of each part of a label."""
-    return {**STANDINS, **{key: description for key, description, _pattern in LENIENCIES + FAILURES}}
+    return {**STANDINS, "branch": "a missing type leads to a branch that Jinja2 rejects", **{key: description for key, description, _pattern in LENIENCIES + FAILURES}}
