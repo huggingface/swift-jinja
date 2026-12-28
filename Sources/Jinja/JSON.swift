@@ -77,11 +77,15 @@ public enum JSON {
     public static func htmlSafeDumps(_ value: Value, options: DumpsOptions = DumpsOptions()) throws
         -> String
     {
-        try dumps(value, options: options)
-            .replacingOccurrences(of: "<", with: "\\u003c")
-            .replacingOccurrences(of: ">", with: "\\u003e")
-            .replacingOccurrences(of: "&", with: "\\u0026")
-            .replacingOccurrences(of: "'", with: "\\u0027")
+        try dumps(value, options: options).replacingCodePoints {
+            switch $0 {
+            case "<": return "\\u003c"
+            case ">": return "\\u003e"
+            case "&": return "\\u0026"
+            case "'": return "\\u0027"
+            default: return nil
+            }
+        }
     }
 }
 

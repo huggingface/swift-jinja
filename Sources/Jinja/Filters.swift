@@ -2211,12 +2211,16 @@ private func softString(_ value: Value?) -> String {
 /// - Parameter string: The string to escape.
 /// - Returns: An HTML-safe copy of `string`.
 private func htmlEscape(_ string: String) -> String {
-    string
-        .replacingOccurrences(of: "&", with: "&amp;")
-        .replacingOccurrences(of: "<", with: "&lt;")
-        .replacingOccurrences(of: ">", with: "&gt;")
-        .replacingOccurrences(of: "\"", with: "&#34;")
-        .replacingOccurrences(of: "'", with: "&#39;")
+    string.replacingCodePoints {
+        switch $0 {
+        case "&": return "&amp;"
+        case "<": return "&lt;"
+        case ">": return "&gt;"
+        case "\"": return "&#34;"
+        case "'": return "&#39;"
+        default: return nil
+        }
+    }
 }
 
 /// Escapes non-ASCII characters in a string as `\uXXXX` sequences.
