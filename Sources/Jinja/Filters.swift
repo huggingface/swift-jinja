@@ -221,7 +221,7 @@ public enum Filters {
         case let .array(arr):
             return arr.randomElement() ?? .undefined
         case let .string(str):
-            return str.pythonItems.randomElement() ?? .undefined
+            return str.unicodeScalars.randomElement().map { .string(String($0)) } ?? .undefined
         case let .object(dict):
             try Namespace.requireMapping(dict)
             if dict.isEmpty { return .undefined }

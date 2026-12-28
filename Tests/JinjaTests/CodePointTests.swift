@@ -208,4 +208,12 @@ struct CodePointTests {
         let text = Value.string(String(repeating: "a", count: count))
         #expect(try Template("{{ s.replace('', '-') }}").render(["s": text]).utf8.count == 2 * count + 1)
     }
+
+    @Test("random picks a code point")
+    func randomCodePoint() throws {
+        let mark: Value = "e\u{301}"
+        let picks = try (0 ..< 200).map { _ in try Template("{{ s|random }}").render(["s": mark]) }
+        #expect(Set(picks) == ["e", "\u{301}"])
+        #expect(try Template("{{ ''|random is defined }}").render([:]) == "False")
+    }
 }
