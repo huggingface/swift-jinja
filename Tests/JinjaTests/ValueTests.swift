@@ -712,7 +712,7 @@ struct ValueTests {
         #expect(try Value.string("key").isContained(in: .object(["key": .int(1)])))
         #expect(try !Value.string("missing").isContained(in: .object(["key": .int(1)])))
         #expect(try !Value.int(1).isContained(in: .undefined))
-        #expect(try !Value.int(1).isContained(in: .null))
+        #expect(throws: JinjaError.self) { try Value.int(1).isContained(in: .null) }
         #expect(throws: JinjaError.self) {
             _ = try Value.int(1).isContained(in: .int(42))
         }

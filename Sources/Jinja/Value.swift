@@ -492,8 +492,6 @@ public enum Value: Sendable {
         switch collection {
         case .undefined:
             return false
-        case .null:
-            return false
         case let .array(items):
             return items.contains { self.canBeSameObject(as: $0) || self.isEquivalent(to: $0) }
         case let .string(str):

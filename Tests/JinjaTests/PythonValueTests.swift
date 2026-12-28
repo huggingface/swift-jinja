@@ -231,4 +231,17 @@ struct PythonValueTests {
     func containedNamespace(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    @Test(
+        "none has no members",
+        arguments: [
+            "{{ '' in none }}",
+            "{{ '' not in none }}",
+            "{{ none in none }}",
+            "{% if [1] in x %}{% endif %}",
+        ]
+    )
+    func refusedNoneMembership(_ template: String) {
+        #expect(throws: JinjaError.self) { try Template(template).render(["x": .null]) }
+    }
 }
