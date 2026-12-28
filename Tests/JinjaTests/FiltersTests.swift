@@ -2085,8 +2085,7 @@ struct FiltersTests {
 
     @Test("map filter with no attribute or filterName")
     func mapFilterNoAttributeOrFilter() throws {
-        let result = try Filters.map([.array([.int(1)])], kwargs: [:], env: env)
-        #expect(result == .array([]))
+        #expect(throws: JinjaError.self) { try Filters.map([.array([.int(1)])], kwargs: [:], env: env) }
     }
 
     @Test("select filter with non-array")
@@ -2439,14 +2438,12 @@ struct FiltersTests {
 
     @Test("filesizeformat filter with non-numeric")
     func filesizeformatFilterNonNumeric() throws {
-        let result = try Filters.filesizeformat([.string("abc")], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        #expect(throws: JinjaError.self) { try Filters.filesizeformat([.string("abc")], kwargs: [:], env: env) }
     }
 
     @Test("filesizeformat filter with no args")
     func filesizeformatFilterNoArgs() throws {
-        let result = try Filters.filesizeformat([], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        #expect(throws: JinjaError.self) { try Filters.filesizeformat([], kwargs: [:], env: env) }
     }
 
     @Test("filesizeformat filter with binary mode")
@@ -2948,12 +2945,9 @@ struct FiltersTests {
 
     @Test("round filter unknown method")
     func roundFilterUnknownMethod() throws {
-        let result = try Filters.round(
-            [.double(2.5), .int(0), .string("unknown")],
-            kwargs: [:],
-            env: env
-        )
-        #expect(result == .double(2.5))
+        #expect(throws: JinjaError.self) {
+            try Filters.round([.double(2.5), .int(0), .string("unknown")], kwargs: [:], env: env)
+        }
     }
 
     @Test("title filter coerces a non-string (like Jinja2) rather than emptying")
@@ -3025,7 +3019,7 @@ struct FiltersTests {
     @Test("batch filter missing batchSize throws")
     func batchFilterMissingBatchSize() throws {
         #expect(throws: JinjaError.self) {
-            try Filters.batch([.array([.int(1)]), .string("x")], kwargs: [:], env: env)
+            try Filters.batch([.array([.int(1)])], kwargs: [:], env: env)
         }
     }
 

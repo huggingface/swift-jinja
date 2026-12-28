@@ -315,4 +315,105 @@ struct FilterResultTests {
     func urlizeEdges(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let attributeCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{% for m in ['a', 'b'] %}{{ loop|attr('index') }}{{ loop|attr('last') }}{{ (loop|attr('cycle'))(1, 2) }}{{ loop|attr('items') is defined }}{% endfor %}",
+            output: "1False1False2True2False"
+        ),
+        Jinja2Case(
+            template:
+                "{% set g = [{'role': 'user'}]|groupby('role')|first %}{{ g|attr('grouper') }}{{ g|attr('list') }}",
+            output: "user[{'role': 'user'}]"
+        ),
+        Jinja2Case(
+            template: "{% set c = cycler('a', 'b') %}{{ c|attr('current') }}{{ (c|attr('next'))() }}",
+            output: "aa"
+        ),
+        Jinja2Case(
+            template: "{{ {'a': 1}|attr('a') is defined }}{{ namespace(a=1)|attr('a') }}{{ 'x'|attr(name='upper')() }}",
+            output: "False1X"
+        ),
+    ]
+
+    @Test("attr of loop, groups, cyclers, and other values", arguments: attributeCases)
+    func attributes(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    static let affixCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ 'user'.startswith('us', 0) }}{{ 'user'.startswith('er', -2) }}{{ 'user'.startswith('se', 1, 3) }}{{ 'user'.startswith('se', 1, 2) }}{{ 'user'.startswith('u', none, none) }}{{ 'user'.startswith('u', true) }}",
+            output: "TrueTrueTrueFalseTrueFalse"
+        ),
+        Jinja2Case(
+            template:
+                "{{ 'assistant'.endswith('ant', 1) }}{{ 'assistant'.endswith('st', 0, -4) }}{{ 'ab'.endswith('ab', 1) }}{{ 'ab'.endswith('b', -9, 9) }}",
+            output: "TrueFalseFalseTrue"
+        ),
+        Jinja2Case(
+            template: "{{ 'ab'.startswith('', 2) }}{{ 'ab'.startswith('', 3) }}{{ 'ab'.endswith('', 2, 1) }}",
+            output: "TrueFalseFalse"
+        ),
+        Jinja2Case(
+            template: "{{ s.startswith('e') }}{{ s.startswith(t, 1) }}{{ s.endswith(t) }}",
+            context: #"{"s": "e\u0301", "t": "\u0301"}"#,
+            output: "TrueTrueTrue"
+        ),
+    ]
+
+    @Test("startswith and endswith with a start and an end", arguments: affixCases)
+    func affixes(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    static let argumentTypeCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ 'hello'|urlize(false) }}{{ 'hello'|urlize('x') }}{{ 'http://a.com'|urlize(true) }}",
+            output: "hellohello<a href=\"http://a.com\" rel=\"noopener\">h...</a>"
+        ),
+        Jinja2Case(
+            template:
+                "{{ [1, 2]|select('divisibleby', num=2)|list }}{{ [{'a': 1}]|rejectattr('a', 'divisibleby', num=2)|list }}{{ [0, 1]|select(num=1)|list }}{{ missing|reject(num=1)|list }}",
+            output: "[2][{'a': 1}][1][]"
+        ),
+        Jinja2Case(
+            template:
+                "{{ [1, 2, 3]|batch(2.0)|list }}{{ [1, 2]|batch(true)|list }}{{ [1, 2]|batch('')|list }}{{ missing|batch(none, 1)|list }}",
+            output: "[[1, 2], [3]][[1], [2]][[1, 2]][]"
+        ),
+        Jinja2Case(
+            template:
+                "{{ 'abcdef'|truncate(5, leeway=1.5) }}{{ 'abcdef'|truncate(5.5) }}{{ 'abcdef'|truncate(5, leeway=0) }}",
+            output: "abcdefabcdefab..."
+        ),
+        Jinja2Case(
+            template: "{{ 'a b c'.split(maxsplit=true) }}{{ 'a-b'.split(sep='-') }}",
+            output: "['a', 'b c']['a', 'b']"
+        ),
+    ]
+
+    @Test("Types of arguments", arguments: argumentTypeCases)
+    func argumentTypes(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    @Test(
+        "Arguments that Jinja2 refuses",
+        arguments: [
+            "{{ [1]|map|list }}", "{{ [1]|map(none)|list }}", "{{ [1]|select(1)|list }}", "{{ [1]|selectattr|list }}",
+            "{{ 'abc'|truncate(3, leeway=-1) }}", "{{ 'abc'|truncate('3') }}",
+            "{{ 'abcdefghi'|truncate(3.5, leeway=0) }}",
+            "{{ 1|round(method='x') }}", "{{ 1|round(0, 1) }}", "{{ 'bad'|filesizeformat }}",
+            "{{ none|filesizeformat }}",
+            "{{ 'http://a.com'|urlize('x') }}", "{{ [1]|batch(2.0, 0)|list }}", "{{ cycler(1)|list }}",
+            "{{ 'a'.startswith('a', '0') }}", "{{ 'a'.startswith(prefix='a') }}", "{{ 'a'.startswith('a', 0, 1, 2) }}",
+            "{{ 'a'.split('') }}", "{{ 'a'.split(1) }}", "{{ 'a'.split(' ', none) }}",
+        ]
+    )
+    func refusedArguments(_ template: String) {
+        #expect(throws: JinjaError.self) { try Template(template).render([:]) }
+    }
 }

@@ -448,12 +448,12 @@ public enum Filters {
                     try Interpreter.evaluateFilter(filterName, [$0], kwargs: [:], env: env)
                 }
             )
-        } else if kwargs["attribute"] != nil {
+        } else if args.count == 1, kwargs["attribute"] != nil {
             let getter = try attributeGetter(arguments["attribute"]!, default: arguments["default"]!)
             return try .array(items.map(getter))
         }
 
-        return .array([])
+        throw JinjaError.runtime("map requires a filter argument")
     }
 
     /// Keeps the items for which a test gives `keeping`, or whose truth is `keeping` without a test.
@@ -822,9 +822,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first else {
-            return .string("")
-        }
+        let value = args.first ?? .undefined
 
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
@@ -840,10 +838,12 @@ public enum Filters {
         case let .int(num):
             bytes = Double(num)
         case let .string(text):
-            guard let num = pythonFloat(pythonNumericText(text)) else { return .string("") }
+            guard let num = pythonFloat(pythonNumericText(text)) else {
+                throw JinjaError.runtime("could not convert string to float: \(value.pythonRepr)")
+            }
             bytes = num
         default:
-            return .string("")
+            throw JinjaError.runtime("filesizeformat filter requires a number or a string")
         }
 
         let base: Double = arguments["binary"]!.isTruthy ? 1024 : 1000
@@ -1275,11 +1275,8 @@ public enum Filters {
             precision = 0
         }
 
-        let method: String
-        if case let .string(m) = arguments["method"]! {
-            method = m
-        } else {
-            method = "common"
+        guard case let .string(method) = arguments["method"]!, ["common", "ceil", "floor"].contains(method) else {
+            throw JinjaError.runtime("method must be common, ceil or floor")
         }
 
         let number: Double
@@ -1305,7 +1302,6 @@ public enum Filters {
             return value  // Or throw error
         }
 
-        guard method == "ceil" || method == "floor" else { return .double(number) }
         let divisor = pow(10.0, Double(precision))
         let scaled = number * divisor
         // Python has no integer for these, and no power of ten outside the range of a float.
@@ -1532,8 +1528,13 @@ public enum Filters {
             aliases: ["batchSize": "linecount", "fillWith": "fill_with"]
         )
 
-        guard case let .int(batchSize) = arguments["linecount"] else {
-            throw JinjaError.runtime("batch filter requires integer linecount parameter")
+        // Jinja2 compares the size of a batch with any value, and only an equal number ends the batch.
+        let batchSize: Int?
+        let lineCount = arguments["linecount"]!.booleanAsInt
+        switch lineCount {
+        case let .int(int): batchSize = int
+        case let .double(double): batchSize = Int(exactly: double)
+        default: batchSize = nil
         }
 
         let fillWith = arguments["fill_with"]!
@@ -1550,8 +1551,11 @@ public enum Filters {
         }
         if !batch.isEmpty {
             // Like Jinja2, fill the last batch only when `fill_with` isn't none.
-            if fillWith != .null, batch.count < batchSize {
-                batch += try repeatedArray(fillWith, count: batchSize - batch.count)
+            if fillWith != .null {
+                guard case let .int(batchSize) = lineCount else {
+                    throw JinjaError.runtime("batch filter requires an integer linecount to fill the last batch")
+                }
+                batch += try repeatedArray(fillWith, count: Swift.max(0, batchSize - batch.count))
             }
             result.append(.array(batch))
         }
@@ -1612,20 +1616,22 @@ public enum Filters {
             ]
         )
 
+        let lengthArgument = arguments["length"]!.booleanAsInt
         let length: Int
-        if case let .int(l) = arguments["length"]! {
-            length = l
-        } else {
-            length = 255
+        switch lengthArgument {
+        case let .int(value): length = value
+        case let .double(value): length = try truncatedInt(value.rounded(.down))
+        default: throw JinjaError.runtime("truncate filter requires an integer length")
         }
 
         let killwords = arguments["killwords"]!.isTruthy
 
         let leeway: Int
-        if case let .int(value) = arguments["leeway"]! {
-            leeway = Swift.max(0, value)
-        } else {
-            leeway = 5
+        switch arguments["leeway"]!.booleanAsInt {
+        case let .int(value): leeway = value
+        case let .double(value): leeway = try truncatedInt(value.rounded(.down))
+        case .null: leeway = 5
+        default: throw JinjaError.runtime("truncate filter requires an integer or none for leeway")
         }
 
         let end: String
@@ -1635,9 +1641,12 @@ public enum Filters {
             end = "..."
         }
 
-        // Jinja2 asserts this before it truncates.
+        // Jinja2 asserts these before it truncates.
         guard length >= end.count else {
             throw JinjaError.runtime("expected length >= \(end.count), got \(length)")
+        }
+        guard leeway >= 0 else {
+            throw JinjaError.runtime("expected leeway >= 0, got \(leeway)")
         }
 
         // Jinja2 only asks for the value's `len()`,
@@ -1664,8 +1673,8 @@ public enum Filters {
         }
 
         // Jinja2 can't cut a list or dictionary and add `end` to it.
-        guard case let .string(str) = value else {
-            throw JinjaError.runtime("truncate filter can only shorten a string")
+        guard case let .string(str) = value, case .int = lengthArgument else {
+            throw JinjaError.runtime("truncate filter can only shorten a string, to an integer length")
         }
 
         // Like Jinja2, count `end` in the length, and drop a word that is cut off.
