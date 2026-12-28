@@ -25,6 +25,30 @@ struct JinjaParsingTests {
         Jinja2Case(template: "{{ 1 -}}\n  {% if true %}a{% endif %}", isTransformers: true, output: "1a"),
         Jinja2Case(template: "{{ 1 }}  {% if true %}a{% endif %}", isTransformers: true, output: "1  a"),
         Jinja2Case(template: "{% if true %}\n  {# c #}\n\n b{% endif %}", isTransformers: true, output: "\n b"),
+        Jinja2Case(
+            template: "{#+#}\nX",
+            context: ##"{"x": "X"}"##,
+            isTransformers: true,
+            output: "X"
+        ),
+        Jinja2Case(
+            template: "{#+ a #}\nX",
+            context: ##"{"x": "X"}"##,
+            isTransformers: true,
+            output: "X"
+        ),
+        Jinja2Case(
+            template: "{#++#}\nX",
+            context: ##"{"x": "X"}"##,
+            isTransformers: true,
+            output: "\nX"
+        ),
+        Jinja2Case(
+            template: "{#-#}\nX",
+            context: ##"{"x": "X"}"##,
+            isTransformers: true,
+            output: "X"
+        ),
     ]
 
     @Test("Whitespace control and newlines", arguments: whitespaceControlCases)
@@ -49,6 +73,26 @@ struct JinjaParsingTests {
         ),
         Jinja2Case(template: "{{ 'a-b'.split('-',) }}{{ [3, 1]|sort(reverse=true,) }}", output: "['a', 'b'][3, 1]"),
         Jinja2Case(template: "{% set a, b = [1, 2] %}{{ a }}{{ b }}", output: "12"),
+        Jinja2Case(
+            template: ##"{{ {x: 1} }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "{'X': 1}"
+        ),
+        Jinja2Case(
+            template: ##"{{ {x: 1, 'X': 2} }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "{'X': 2}"
+        ),
+        Jinja2Case(
+            template: ##"{{ {x: 1}[x] }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "1"
+        ),
+        Jinja2Case(
+            template: ##"{% macro f(a, b) %}{{ a }}{{ b }}{% endmacro %}{{ f(*[1], b=2) }}{{ f(b=2, *[1]) }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "1212"
+        ),
     ]
 
     @Test(
@@ -178,6 +222,32 @@ struct JinjaParsingTests {
             context: #"{"x": 5}"#,
             output: "a5"
         ),
+        Jinja2Case(
+            template:
+                ##"{% macro m(a=x) %}{% for i in [1] %}{{ x }}{% endfor %}{% set x = 0 %}{% endmacro %}{{ m() }}{{ m(1) }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "XX"
+        ),
+        Jinja2Case(
+            template: ##"{% for i in [1] %}{{ x }}{% endfor %}{% set d = {x: 1} %}{% set x = 0 %}{{ d|length }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "X1"
+        ),
+        Jinja2Case(
+            template: ##"{% set x %}{{ x }}{% endset %}{{ x }}"##,
+            context: ##"{"x": "X"}"##,
+            output: ""
+        ),
+        Jinja2Case(
+            template: ##"{{ x }}{% set x %}{{ x }}{% endset %}{{ x }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "XX"
+        ),
+        Jinja2Case(
+            template: ##"{% set x %}{% set x %}{{ x }}a{% endset %}{{ x }}{% endset %}{{ x }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "a"
+        ),
     ]
 
     @Test("Names that a scope sets after a block", arguments: lateAssignmentCases)
@@ -225,10 +295,82 @@ struct JinjaParsingTests {
                 "{% macro a() %}A{{ v }}{% endmacro %}{% macro b(f) %}{% set v = 1 %}{{ f() }}{% endmacro %}{{ b(a) }}",
             output: "A"
         ),
+        Jinja2Case(
+            template: ##"{% macro m() %}{{ x }}{% endmacro %}{% macro b(m, x) %}{{ m() }}{% endmacro %}{{ b(m, 2) }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "X"
+        ),
+        Jinja2Case(
+            template:
+                ##"{% macro m() %}{{ x }}{% endmacro %}{% set n = m %}{% macro b(x) %}{{ n() }}{% endmacro %}{{ b(2) }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "X"
+        ),
+        Jinja2Case(
+            template:
+                ##"{% macro m() %}{{ x }}{% endmacro %}{% macro b(f, x) %}{% macro m() %}{{ x }}{% endmacro %}{{ f() }}{{ m() }}{% endmacro %}{{ b(m, 2) }}"##,
+            context: ##"{"x": "X"}"##,
+            output: "X2"
+        ),
     ]
 
     @Test("a macro sees the scope that defines it", arguments: macroScopeCases)
     func macroScope(_ c: Jinja2Case) throws {
         try c.check()
+    }
+
+    /// Jinja2 raises `TemplateSyntaxError`, or Python raises `SyntaxError`, for each of these templates.
+    @Test(
+        "Invalid filters and arguments throw",
+        arguments: [
+            "{% filter |upper %}a{% endfilter %}",
+            "{{ dict(a=1, a=2,) }}",
+            "{{ dict(a=1, a=2) }}",
+            "{{ dict(a=1, 2,) }}",
+            "{{ dict(a=1, 2) }}",
+            "{{ x|default(default_value=1, default_value=2) }}",
+            "{{ range(*[1], 2) }}",
+            "{{ range(*[1], *[2]) }}",
+        ]
+    )
+    func invalidArguments(source: String) {
+        #expect(throws: JinjaError.self) { try Template(source) }
+    }
+
+    @Test("A function gets the scope of its call")
+    func functionScope() throws {
+        let scopes = Scopes()
+        let function = Value.function { arguments, keywordArguments, environment in
+            scopes.add(environment)
+            environment["count"] = .int(scopes.count)
+            return .string("")
+        }
+        let source = "{{ f() }}{{ f(a=1) }}{{ f(a=1, b=2) }}{{ f(b=1, a=2, c=3) }}{{ count }}"
+        #expect(try Template(source).render(["f": function]) == "4")
+        #expect(scopes.areIdentical)
+    }
+
+    private final class Scopes: @unchecked Sendable {
+        private var environments: [Environment] = []
+        var count: Int { environments.count }
+        var areIdentical: Bool { environments.allSatisfy { $0 === environments[0] } }
+        func add(_ environment: Environment) { environments.append(environment) }
+    }
+
+    private final class WeakScope: @unchecked Sendable {
+        weak var environment: Environment?
+        var wasSet = false
+    }
+
+    @Test("A macro doesn't keep its scope alive")
+    func macroScopeIsReleased() throws {
+        let scope = WeakScope()
+        let function = Value.function { _, _, environment in
+            scope.environment = environment
+            scope.wasSet = true
+            return .string("")
+        }
+        _ = try Template("{% macro m() %}{% endmacro %}{{ m() }}{{ f() }}").render(["f": function])
+        #expect(scope.wasSet && scope.environment == nil)
     }
 }
