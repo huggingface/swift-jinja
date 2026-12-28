@@ -21,6 +21,8 @@ Modes:
                 transformers' chat_template_utils; the generation tag only
                 renders its body.
 
+A case's optional "standins" names Python types to replace as standins.py describes.
+
 strftime_now returns a marker, "[strftime_now <format>]", instead of reading
 the clock, so that recorded output does not change from day to day.
 swift-jinja keeps its own strftime_now; regenerate.py and
@@ -35,6 +37,8 @@ import jinja2
 from jinja2 import nodes
 from jinja2.ext import Extension
 from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+import standins
 
 
 class GenerationTag(Extension):
@@ -64,6 +68,13 @@ _cache = {}
 
 
 def make_env(case):
+    names = tuple(case.get("standins") or ())
+    if names:
+        env = make_env({**case, "standins": None})
+        key = (id(env), names)
+        if key not in _cache:
+            _cache[key] = standins.install(env, names)
+        return _cache[key]
     opts = case.get("options") or {}
     if case.get("mode") == "transformers":
         key = ("transformers",)
@@ -99,7 +110,8 @@ def render(case):
     try:
         env = make_env(case)
         tmpl = env.from_string(case["template"])
-        text = tmpl.render(**case.get("context", {}))
+        with standins.printing(case.get("standins") or ()):
+            text = tmpl.render(**case.get("context", {}))
         return {"ok": True, "output": text}
     except Exception as exc:  # noqa: BLE001 - every failure is a result
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}

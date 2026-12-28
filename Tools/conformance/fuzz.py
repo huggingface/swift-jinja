@@ -24,13 +24,14 @@ each with a per-case timeout.  Results are classified by oracle.classify:
   c      swift-jinja renders where Jinja2 fails
   crash  swift-jinja process died; timeout: swift-jinja did not answer in time
 
-Each a/b/c/crash/timeout case is minimized on its syntax tree and context
-(reduce.py) while its signature stays the same, then labeled with known.py
-and grouped by the shape of the minimized template.
+Each a/b/c case is rendered again in Jinja2 with stand-ins for the types
+that swift-jinja doesn't have (standins.py), and labeled with known.py.
+Some cases of each label, and of crashes and timeouts, are minimized on their
+syntax tree and context (reduce.py) while the signature and label stay the same.
 
 `check` reads a run's diffs.jsonl, writes reproducers.jsonl (every minimized
 case) and failures.jsonl, and exits with status 1 if any case crashed,
-timed out, or matches no rule in known.py.  It also exits with status 1 if
+timed out, or has no label.  It also exits with status 1 if
 the run did not finish, compared no template with Jinja2, or had the Jinja2
 process crash or hang on more than 1% of renders, because a case that Jinja2
 can't render is skipped.  `run` stops at once if either engine can't render
@@ -108,9 +109,59 @@ class Oracle:
                 fh.write(json.dumps({"class": cls, "case": case, "jinja2": jr, "swift": sr}, ensure_ascii=False) + "\n")
         return jr, sr, cls
 
+    def explain(self, case, jr, sr, cls):
+        """Record in jr["standins"] the fewest stand-ins that make Jinja2 agree with swift-jinja.
+
+        See standins.py.  If the result still differs with every stand-in,
+        jr["relaxed_error"] is the error that Jinja2 then raises, if any.
+        """
+        if cls not in ("a", "b", "c"):
+            return jr
+
+        def agrees(names):
+            result = self.j.render({**case, "standins": names})
+            return classify(result, sr) in ("match", "d")
+
+        for names in (oracle.STANDIN_TYPES, oracle.STANDIN_TYPES + oracle.STANDIN_LENIENCIES):
+            if not agrees(names):
+                continue
+            needed = list(names)
+            for name in names:
+                rest = [n for n in needed if n != name]
+                if rest and agrees(rest):
+                    needed = rest
+            return {**jr, "standins": needed}
+        relaxed = self.j.render({**case, "standins": names})
+        return jr if relaxed.get("ok") else {**jr, "relaxed_error": relaxed["error"]}
+
+    def labeled(self, case):
+        """Run a case, and also return its known.py label, or None if its cause isn't known."""
+        jr, sr, cls = self.run(case)
+        jr = self.explain(case, jr, sr, cls)
+        return jr, sr, cls, known.label(case, jr, sr, cls)
+
     def close(self):
         self.j.close()
         self.s.close()
+
+
+class SameCause:
+    """The engines for reducer.minimize, which must not drift from one cause to another.
+
+    A minimized case keeps its signature and its label,
+    so a case with an unknown cause can't turn into one with a known cause.
+    """
+
+    def __init__(self, engines):
+        self.engines = engines
+
+    def run(self, case):
+        jr, sr, cls, label = self.engines.labeled(case)
+        return {**jr, "label": label}, sr, cls
+
+    @staticmethod
+    def signature(cls, jr, sr):
+        return (*signature(cls, jr, sr), jr["label"])
 
 
 # ---------------------------------------------------------------------------
@@ -151,30 +202,28 @@ def cmd_run(args):
     while time.monotonic() < deadline:
         meta, tree = gen.generate(seed, avoid=avoid)
         case = gen.case_json(meta, tree)
-        jr, sr, cls = engines.run(case)
+        jr, sr, cls, label = engines.labeled(case)
         counts[cls] += 1
         n += 1
         if cls in ("a", "b", "c", "crash", "timeout"):
             sig = signature(cls, jr, sr)
-            pre = known.label(case, jr, sr, cls, precise_only=True)
-            key = (sig, pre, diff_fingerprint(jr, sr) if cls == "a" and pre is None else None)
-            # Reduce at most max_reduce cases per (signature, pre-label), and only
+            key = (sig, label, diff_fingerprint(jr, sr) if cls == "a" and label is None else None)
+            # Reduce at most max_reduce cases per (signature, label), and only
             # while reduction time stays within its share of the run.
             elapsed = time.monotonic() - t0
             can_reduce = seen_shapes[key] < args.max_reduce and (
                 t_reduce <= reduce_deadline_share * max(elapsed, 1.0))
             seen_shapes[key] += 1
             rec = {"seed": seed, "class": cls, "sig": list(sig), "case": case,
-                   "jinja2": jr, "swift": sr, "pre_label": pre}
+                   "jinja2": jr, "swift": sr, "label": label}
             if can_reduce:
                 r0 = time.monotonic()
-                mmeta, mtree, mjr, msr, tests = reducer.minimize(engines, meta, tree, sig, signature,
-                                                                 budget=args.reduce_budget)
+                mmeta, mtree, mjr, msr, tests = reducer.minimize(
+                    SameCause(engines), meta, tree, (*sig, label), SameCause.signature, budget=args.reduce_budget)
                 t_reduce += time.monotonic() - r0
                 mcase = gen.case_json(mmeta, mtree)
                 rec.update({
                     "min": mcase, "min_jinja2": mjr, "min_swift": msr, "reduce_tests": tests,
-                    "label": known.label(mcase, mjr, msr, cls),
                     "shape": known.shape(mcase),
                 })
             diffs.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -196,8 +245,8 @@ def cmd_one(args):
     engines = Oracle(swift_bin=args.swift_bin)
     case = {"template": args.template, "context": json.loads(args.context or "{}"),
             "mode": args.mode, "options": json.loads(args.options or "{}")}
-    jr, sr, cls = engines.run(case)
-    print(cls)
+    jr, sr, cls, label = engines.labeled(case)
+    print(cls, label or "")
     print("J", json.dumps(jr, ensure_ascii=False))
     print("S", json.dumps(sr, ensure_ascii=False))
     engines.close()
@@ -211,13 +260,6 @@ def cmd_replay(args):
         jr, sr, cls = engines.run(case)
         print(cls, json.dumps(case["template"], ensure_ascii=False))
     engines.close()
-
-
-def best_label(rec):
-    """The label of the minimized case if there is one, else of the original case."""
-    if "min" in rec:
-        return known.label(rec["min"], rec["min_jinja2"], rec["min_swift"], rec["class"])
-    return known.label(rec["case"], rec["jinja2"], rec["swift"], rec["class"])
 
 
 def reproducer(rec, label):
@@ -256,7 +298,7 @@ def cmd_check(args):
     causes = collections.Counter()
     for line in open(out / "diffs.jsonl"):
         rec = json.loads(line)
-        label = best_label(rec)
+        label = known.label(rec["case"], rec["jinja2"], rec["swift"], rec["class"])
         causes[label or "UNLABELED"] += 1
         if "min" in rec:
             reproducers.append(reproducer(rec, label))

@@ -37,14 +37,19 @@ for d in args:
 # Relabel with the current rules so that rule edits apply to earlier runs.
 lab_all = collections.Counter()
 for r in rows:
-    r["pre_label"] = known.label(r["case"], r["jinja2"], r["swift"], r["class"])
-    lab_all[r["pre_label"] or "UNLABELED"] += 1
-    if "min" in r:
-        r["label"] = known.label(r["min"], r["min_jinja2"], r["min_swift"], r["class"])
-desc = {k: (dsc, o) for k, dsc, o in known.describe()}
-print("\nUnminimized differing cases by label (first matching rule):")
+    r["label"] = known.label(r["case"], r["jinja2"], r["swift"], r["class"])
+    lab_all[r["label"] or "UNLABELED"] += 1
+parts = known.describe()
+
+
+def describe(label):
+    """The descriptions of a label's parts, such as `tuple+range`."""
+    return "; ".join(parts.get(part, "") for part in label.split("+"))
+
+
+print("\nDiffering cases by label:")
 for k, v in lab_all.most_common():
-    print(f"  {v:6d} {k:22s} {desc.get(k, ('', ''))[1]}")
+    print(f"  {v:6d} {k:22s} {describe(k)}")
 
 groups = collections.defaultdict(list)
 for r in rows:
@@ -59,7 +64,7 @@ for lab in sorted(by_label, key=lambda k: (k != "UNLABELED", k)):
     if only_unlabeled and lab != "UNLABELED":
         continue
     items = sorted(by_label[lab], key=lambda x: (len(x[1]), x[1]))
-    print(f"\n=== {lab}: {desc.get(lab, ('',''))[0]} [{len(items)} shapes]")
+    print(f"\n=== {lab}: {describe(lab)} [{len(items)} shapes]")
     for cls, shp, rs in (items if show_all or lab == "UNLABELED" else items[:4]):
         r = min(rs, key=lambda r: len(r["min"]["template"]) + len(json.dumps(r["min"]["context"])))
         m = r["min"]

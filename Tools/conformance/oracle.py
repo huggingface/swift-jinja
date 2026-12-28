@@ -29,6 +29,11 @@ RENDER_PACKAGE = HERE / "jinja-render"
 RENDER_BIN = RENDER_PACKAGE / ".build" / "release" / "jinja-render"
 JINJA2_SERVER = HERE / "jinja2_server.py"
 
+# The stand-ins in standins.py: for types that swift-jinja doesn't have,
+# and for templates that it accepts and Jinja2 rejects.
+STANDIN_TYPES = ("tuple", "range", "view", "generator", "markup", "callable", "loop")
+STANDIN_LENIENCIES = ("undefined", "str-add", "in", "items")
+
 
 def corpus_dir(arg=None):
     """The corpus directory: arg, else $JINJA_CONFORMANCE_CORPUS, else .build/conformance-corpus."""

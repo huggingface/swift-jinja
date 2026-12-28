@@ -1,0 +1,258 @@
+"""Jinja2 with stand-ins for the Python types that swift-jinja doesn't have.
+
+swift-jinja represents a tuple, a range, and a dictionary view as an array,
+Markup as a string, and the result of a lazy filter as an array that it computes at once.
+An output that differs only because of such a type is an accepted difference.
+To find out whether that is the cause of a difference, instead of guessing from the template,
+fuzz.py renders the case again with these stand-ins in Jinja2:
+if the result then agrees with swift-jinja, the replaced types are the cause.
+
+Each stand-in has a name, so that a case can be rendered with only some of them:
+
+  tuple      tuples are lists, and a groupby group is a dictionary with `grouper` and `list`
+  range      range() returns a list
+  view       dict.items(), dict.keys(), and dict.values() return lists
+  generator  filters such as map, select, items, and batch return lists, and so run at once
+  markup     Markup is str, so nothing is escaped again or left unescaped
+  callable   a function, class, or method prints as [Function]
+  loop       `loop` prints as a dictionary of its attributes
+
+Four more stand-ins describe where swift-jinja accepts a template that Jinja2 rejects:
+
+  undefined  an attribute or item of an undefined value is undefined, not an error,
+             and the int and float filters give their default for an undefined value
+  str-add    `+` between a string and another value joins their strings
+  in         `in` is false if the container can't hold the value,
+             such as a number in a string, or a list in a dictionary
+  items      the items filter gives nothing for a value that isn't a mapping
+"""
+
+import collections.abc
+import contextlib
+
+import jinja2
+from jinja2 import nodes, runtime
+from jinja2.compiler import CodeGenerator
+from jinja2.filters import _GroupTuple
+from markupsafe import Markup
+
+VIEWS = (collections.abc.ItemsView, collections.abc.KeysView, collections.abc.ValuesView)
+CALLABLE_OBJECTS = (runtime.Undefined, runtime.Macro, runtime.LoopContext, jinja2.utils.Namespace,
+                    jinja2.utils.Cycler, jinja2.utils.Joiner)
+
+
+class Function:
+    """A callable that prints as swift-jinja prints a function."""
+
+    def __init__(self, function):
+        self.function = function
+
+    def __call__(self, *args, **kwargs):
+        return self.function(*args, **kwargs)
+
+    def __repr__(self):
+        return "[Function]"
+
+
+class Tuple(list):
+    """A list in place of a tuple, which can still be a dictionary key and an item of a set."""
+
+    def __hash__(self):
+        return hash(tuple(self))
+
+
+class Undefined(jinja2.ChainableUndefined):
+    def _reject(self):
+        raise TypeError("an undefined value is not a number")
+
+    # The int and float filters give their default after a TypeError.
+    __int__ = __float__ = _reject
+    __slots__ = ()
+
+    @property
+    def __html__(self):
+        # ChainableUndefined has this method, so it would pass the `escaped` test.
+        raise AttributeError("__html__")
+
+    # An inline if without an else gives Jinja2's own Undefined, which must equal this one.
+    def __eq__(self, other):
+        return isinstance(other, runtime.Undefined)
+
+    __hash__ = runtime.Undefined.__hash__
+
+
+class Converter:
+    """Replaces values of the named types, also inside lists and dictionaries."""
+
+    def __init__(self, names):
+        self.names = names
+
+    def __call__(self, value):
+        names = self.names
+        if value is None or type(value) in (str, int, float, bool):
+            return value
+        if isinstance(value, Markup):
+            return str.__str__(value) if "markup" in names else value
+        if isinstance(value, _GroupTuple):
+            items = self(value.list)
+            return {"grouper": self(value.grouper), "list": items} if "tuple" in names else value
+        if isinstance(value, tuple):
+            items = [self(item) for item in value]
+            return Tuple(items) if "tuple" in names else tuple(items)
+        if isinstance(value, range):
+            return Tuple(value) if "range" in names else value
+        if isinstance(value, VIEWS):
+            return [self(item) for item in value] if "view" in names else value
+        if isinstance(value, collections.abc.Iterator) and not isinstance(value, runtime.LoopContext):
+            return [self(item) for item in value] if "generator" in names else value
+        if type(value) in (list, Tuple):
+            items = [self(item) for item in value]
+            return type(value)(items) if any(a is not b for a, b in zip(items, value)) else value
+        if type(value) is dict:
+            items = {key: self(item) for key, item in value.items()}
+            return items if any(items[key] is not item for key, item in value.items()) else value
+        if callable(value) and "callable" in names and not isinstance(value, (Function, *CALLABLE_OBJECTS)):
+            return Function(value)
+        return value
+
+
+def add(left, right):
+    """`+` as swift-jinja evaluates it when one operand is a string."""
+    if isinstance(left, str) != isinstance(right, str):
+        return str(left) + str(right)
+    return left + right
+
+
+def contains(value, container):
+    """`in` as swift-jinja evaluates it."""
+    try:
+        return value in container
+    except TypeError:
+        if isinstance(container, (str, dict)):
+            return False
+        raise
+
+
+class Generator(CodeGenerator):
+    def visit_Tuple(self, node, frame):
+        if node.ctx == "load" and "tuple" in self.environment.standins:
+            self.write("environment.standin_tuple(")
+            self.visit_List(node, frame)
+            self.write(")")
+        else:
+            super().visit_Tuple(node, frame)
+
+    def visit_Compare(self, node, frame):
+        if "in" not in self.environment.standins or not {op.op for op in node.ops} & {"in", "notin"}:
+            return super().visit_Compare(node, frame)
+        # `a in b == c` is `a in b and b == c`.
+        self.write("(")
+        left = node.expr
+        for index, operand in enumerate(node.ops):
+            self.write(" and " if index else "")
+            if operand.op in ("in", "notin"):
+                self.write("(not " if operand.op == "notin" else "(")
+                self.write("environment.standin_in(")
+                self.visit(left, frame)
+                self.write(", ")
+                self.visit(operand.expr, frame)
+                self.write("))")
+            else:
+                super().visit_Compare(nodes.Compare(left, [operand]), frame)
+            left = operand.expr
+        self.write(")")
+
+    def visit_Add(self, node, frame):
+        if "str-add" not in self.environment.standins:
+            return super().visit_Add(node, frame)
+        self.write("environment.standin_add(")
+        self.visit(node.left, frame)
+        self.write(", ")
+        self.visit(node.right, frame)
+        self.write(")")
+
+
+def _context_class(base, convert):
+    class Context(base):
+        # The first two are positional only, so that they can't collide with a template's keyword arguments.
+        def call(self, obj, /, *args, **kwargs):
+            return convert(super().call(obj, *args, **kwargs))
+
+    return Context
+
+
+def _loop_repr(loop):
+    names = ("index", "index0", "first", "last", "length", "revindex", "revindex0", "previtem", "nextitem")
+    return repr({**{name: getattr(loop, name) for name in names}, "cycle": Function(loop.cycle)})
+
+
+@jinja2.pass_context
+def _finalize(_context, value):
+    return value
+
+
+def install(env, names):
+    """Return a copy of an environment that uses the named stand-ins."""
+    names = frozenset(names)
+    convert = Converter(names)
+
+    class Environment(type(env)):
+        code_generator_class = Generator
+        standins = names
+        standin_add = staticmethod(add)
+        standin_in = staticmethod(contains)
+        standin_tuple = Tuple
+
+        def getattr(self, obj, attribute):
+            return convert(super().getattr(obj, attribute))
+
+        def getitem(self, obj, argument):
+            return convert(super().getitem(obj, argument))
+
+    new = Environment(
+        trim_blocks=env.trim_blocks,
+        lstrip_blocks=env.lstrip_blocks,
+        keep_trailing_newline=env.keep_trailing_newline,
+        extensions=[type(extension) for extension in env.extensions.values()],
+        # Without these, Jinja2 would evaluate a constant expression when it compiles it,
+        # and not call the methods above.
+        optimized=False,
+        finalize=_finalize,
+    )
+    new.context_class = _context_class(new.context_class, convert)
+    if "undefined" in names:
+        new.undefined = Undefined
+    new.cache = None
+
+    def converted(function):
+        def filter(*args, **kwargs):
+            return convert(function(*args, **kwargs))
+
+        # Keep the mark of a filter that takes the context, environment, or evaluation context.
+        filter.__dict__.update(getattr(function, "__dict__", {}))
+        return filter
+
+    new.filters = {name: converted(function) for name, function in env.filters.items()}
+    if "items" in names:
+        items = new.filters["items"]
+        new.filters["items"] = lambda value: items(value) if isinstance(value, (dict, runtime.Undefined)) else []
+    new.globals.update(env.globals)
+    if "in" in names:
+        new.tests = {**env.tests, "in": contains}
+    if "callable" in names:
+        new.globals = {name: Function(value) if callable(value) else value for name, value in new.globals.items()}
+    return new
+
+
+@contextlib.contextmanager
+def printing(names):
+    """Print `loop`, `caller`, and undefined values as swift-jinja does while a case renders."""
+    loop_repr, macro_repr = runtime.LoopContext.__repr__, runtime.Macro.__repr__
+    if "loop" in names:
+        runtime.LoopContext.__repr__ = _loop_repr
+    if "callable" in names:
+        runtime.Macro.__repr__ = lambda macro: "[Function]" if macro.name is None else macro_repr(macro)
+    try:
+        yield
+    finally:
+        runtime.LoopContext.__repr__, runtime.Macro.__repr__ = loop_repr, macro_repr
