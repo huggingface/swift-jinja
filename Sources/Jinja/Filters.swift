@@ -1253,11 +1253,10 @@ public enum Filters {
             if case let .int(base) = arguments["base"]!.booleanAsInt, let converted = pythonInt(text, base: base) {
                 return .int(converted)
             }
-            // NaN, infinity, and values outside the range of `Int` give the default.
-            if let converted = pythonFloat(text), let truncated = Int(exactly: converted.rounded(.towardZero)) {
-                return .int(truncated)
-            }
-            return defaultValue
+            // NaN and infinity give the default.
+            // A value outside the range of `Int` is an error, as for a number, and not a wrong result.
+            guard let converted = pythonFloat(text), converted.isFinite else { return defaultValue }
+            return .int(try truncatedInt(converted))
         default:
             return defaultValue
         }

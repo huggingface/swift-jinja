@@ -171,4 +171,18 @@ struct FilterResultTests {
     func batchSizes(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let largeNumberStringsCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ s|int }}|{{ 'inf'|int(3) }}|{{ '-1e400'|int(2) }}|{{ '1e18'|int }}",
+            context: #"{"s": "9e18"}"#,
+            output: "9000000000000000000|3|2|1000000000000000000"
+        ),
+        Jinja2Case(template: "{{ d|xmlattr }}", context: #"{"d": {"a\u2003b": 1}}"#, output: " a\u{2003}b=\"1\""),
+    ]
+
+    @Test("int of a string and xmlattr names", arguments: largeNumberStringsCases)
+    func largeNumberStrings(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }
