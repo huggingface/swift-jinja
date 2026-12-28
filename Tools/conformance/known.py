@@ -61,7 +61,9 @@ LENIENCIES = [
     ("compare", "a test such as `gt` is false for values without an order, and `max` and `sort` compare them",
      r"TypeError: '[<>]=?' not supported between instances of "),
     ("parity", "`even`, `odd`, and `divisibleby` are false for a value that isn't a number",
-     r"TypeError: (unsupported operand type\(s\) for %|not all arguments converted during string formatting)"),
+     r"TypeError: (unsupported operand type\(s\) for %|not all arguments converted during string formatting)"
+     # `%` with a string on the left formats it.
+     r"|ValueError: (incomplete format|unsupported format character)"),
     ("unhashable", "`unique` takes lists and dictionaries",
      r"TypeError: unhashable type: "),
     ("filter-value", "a filter takes a value of a type that Jinja2 has no result for",

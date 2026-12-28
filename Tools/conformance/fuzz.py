@@ -193,7 +193,6 @@ def cmd_run(args):
     counts = collections.Counter()
     seen_shapes = collections.Counter()
     deadline = time.monotonic() + args.minutes * 60
-    reduce_deadline_share = args.reduce_share
     t0 = time.monotonic()
     t_reduce = 0.0
     seed = args.seed_start
@@ -210,9 +209,10 @@ def cmd_run(args):
             key = (sig, label, diff_fingerprint(jr, sr) if cls == "a" and label is None else None)
             # Reduce at most max_reduce cases per (signature, label), and only
             # while reduction time stays within its share of the run.
+            # The share is larger for an unlabeled case, which fails `check`.
             elapsed = time.monotonic() - t0
             can_reduce = seen_shapes[key] < args.max_reduce and (
-                t_reduce <= reduce_deadline_share * max(elapsed, 1.0))
+                t_reduce <= (0.9 if label is None else args.reduce_share) * max(elapsed, 1.0))
             seen_shapes[key] += 1
             rec = {"seed": seed, "class": cls, "sig": list(sig), "case": case,
                    "jinja2": jr, "swift": sr, "label": label}
