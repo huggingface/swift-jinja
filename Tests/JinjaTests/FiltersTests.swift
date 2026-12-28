@@ -3088,7 +3088,7 @@ struct FiltersTests {
             env: env
         )
         if case .string(let str) = result {
-            #expect(str == "hello beau...")
+            #expect(str == "hello b...")
         } else {
             Issue.record("Expected string result")
         }
@@ -3102,7 +3102,7 @@ struct FiltersTests {
             env: env
         )
         if case .string(let str) = result {
-            #expect(str == "verylongwo...")
+            #expect(str == "verylon...")
         } else {
             Issue.record("Expected string result")
         }

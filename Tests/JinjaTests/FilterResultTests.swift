@@ -86,4 +86,25 @@ struct FilterResultTests {
     func urlEncoding(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let truncationCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ s|truncate(10) }}|{{ s|truncate(9, true, '..', 0) }}|{{ s|truncate(9, end='', leeway=0) }}",
+            context: #"{"s": "they're bill's friends"}"#,
+            output: "they're...|they're..|they're"
+        ),
+        Jinja2Case(
+            template: "{{ '<|begin_of_text|>'|truncate(5) }}|{{ 'a\\tb c'|truncate(4, leeway=0, end='') }}",
+            output: "<|...|a\tb"
+        ),
+        Jinja2Case(
+            template: "{{ none|center(5) }}|{{ 'ab'|center(5) }}|{{ 'a'|center(4) }}|{{ 'abc'|center(2) }}",
+            output: " None|  ab | a  |abc"
+        ),
+    ]
+
+    @Test("truncate and center", arguments: truncationCases)
+    func truncation(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

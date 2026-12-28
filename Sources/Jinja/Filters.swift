@@ -901,28 +901,22 @@ public enum Filters {
             return .string("")
         }
 
-        let binary = arguments["binary"]!.isTruthy
-        let unit: Double = binary ? 1024 : 1000
+        let base: Double = arguments["binary"]!.isTruthy ? 1024 : 1000
         if bytes == 1 {
             return .string("1 Byte")
         }
-        if bytes < unit {
+        if bytes < base {
             return .string("\(try truncatedInt(bytes)) Bytes")
         }
-        let exp = log(bytes) / log(unit)
-        let pre = (binary ? "KMGTPEZY" : "kMGTPEZY")
-        // Compare before converting, because `exp` is infinite or NaN when `bytes` is.
-        let clampedExp = exp < Double(pre.count) ? Swift.max(Int(exp), 1) : pre.count
-        let preIndex = pre.index(pre.startIndex, offsetBy: clampedExp - 1)
-        let preChar = pre[preIndex]
-        let suffix = binary ? "iB" : "B"
-        return .string(
-            String(
-                format: "%.1f %@\(suffix)",
-                bytes / pow(unit, Double(clampedExp)),
-                String(preChar)
-            )
-        )
+        let prefixes =
+            base == 1024 ? ["Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "Zi", "Yi"] : ["k", "M", "G", "T", "P", "E", "Z", "Y"]
+        // Values past the last prefix use it, too.
+        var index = 0
+        while index < prefixes.count - 1, !(bytes < pow(base, Double(index + 2))) {
+            index += 1
+        }
+        let size = base * bytes / pow(base, Double(index + 2))
+        return .string(String(format: "%.1f", size) + " \(prefixes[index])B")
     }
 
     /// Formats object attributes as XML attributes.
@@ -1180,7 +1174,9 @@ public enum Filters {
         }
         let padCount = width - str.count
         let padding = try repeatedString(" ", count: padCount)
-        return .string(String(padding.prefix(padCount / 2)) + str + padding.dropFirst(padCount / 2))
+        // Python puts an odd space on the left if the width is also odd, or else on the right.
+        let left = padCount / 2 + (padCount & width & 1)
+        return .string(padding.prefix(left) + str + padding.dropFirst(left))
     }
 
     /// Converts a value to float.
@@ -1716,16 +1712,12 @@ public enum Filters {
             throw JinjaError.runtime("truncate filter can only shorten a string")
         }
 
-        if killwords {
-            return .string(str.prefix(length) + end)
-        } else {
-            let truncated = str.prefix(length)
-            if let lastSpace = truncated.lastIndex(where: { $0.isWhitespace }) {
-                return .string(truncated[..<lastSpace] + end)
-            } else {
-                return .string(truncated + end)
-            }
+        // Like Jinja2, count `end` in the length, and drop a word that is cut off.
+        let truncated = str.prefix(length - end.count)
+        if !killwords, let lastSpace = truncated.lastIndex(of: " ") {
+            return .string(truncated[..<lastSpace] + end)
         }
+        return .string(truncated + end)
     }
 
     /// Returns unique items from an array.
