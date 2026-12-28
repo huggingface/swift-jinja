@@ -47,7 +47,8 @@ STANDINS = {
     "callable": "a function, class, or method prints as [Function]",
     "loop": "`loop` prints as a dictionary",
     "identity": "sameas compares values of the same type",
-    "folding": "Jinja2 evaluates a constant when it compiles the template, and fails for infinity and NaN",
+    "folding": "Jinja2 evaluates a constant when it compiles the template: "
+               "it fails for infinity and NaN, and an invalid slice is undefined",
     "undefined": "an attribute or item of an undefined value is undefined, not an error",
     "str-add": "`+` between a string and another value joins them",
     "in": "`in` is false if the container can't hold the value",

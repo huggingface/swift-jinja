@@ -119,6 +119,10 @@ class RenderedLabelTests(unittest.TestCase):
             ("{% if 'nan'|float %}{% endif %}", "folding"),
         ]:
             self.assertLabel(template, ("c", label))
+        for template in ["{{ 5[1:] is undefined }}", "{{ none[1:] }}", "{{ {'a': 1}[1:] }}", "{{ [1, 2]['a':] }}"]:
+            self.assertLabel(template, ("b", "folding"))
+        # The variable isn't a constant, so both engines refuse the slice.
+        self.assertLabel("{{ x[1:] }}", ("d", None), {"x": 5})
 
     def test_large_integers(self):
         self.assertLabel("{{ x|int }}", ("b", "bigint"), {"x": 1e22})
