@@ -37,6 +37,9 @@ jobs:
       - name: Build the swift-jinja renderer
         run: swift build -c release --package-path Tools/conformance/jinja-render
 
+      - name: Test the labels
+        run: uv run Tools/conformance/test_known.py
+
       - name: Fuzz
         run: |
           seed="${SEED:-$((GITHUB_RUN_NUMBER * 10000000))}"
