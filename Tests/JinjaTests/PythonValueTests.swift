@@ -130,4 +130,18 @@ struct PythonValueTests {
     func caseTests(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let floatTextCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ a }}|{{ b }}|{{ c }}|{{ d ~ 'x' }}|{{ d|string }}|{{ [a, d] }}",
+            context: #"{"a": 9007199254740996.0, "b": 1e16, "c": 0.00001, "d": 123456789012345680.0}"#,
+            output:
+                "9007199254740996.0|1e+16|1e-05|1.2345678901234568e+17x|1.2345678901234568e+17|[9007199254740996.0, 1.2345678901234568e+17]"
+        )
+    ]
+
+    @Test("Floats print as Python's repr", arguments: floatTextCases)
+    func floatText(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

@@ -558,9 +558,8 @@ extension Value: CustomStringConvertible {
     public var description: String {
         switch self {
         case .string(let s): return s
-        case .double(let n): return String(n)
         case .int(let i): return String(i)
-        case .boolean, .null, .array, .object, .macro: return pythonRepr
+        case .double, .boolean, .null, .array, .object, .macro: return pythonRepr
         case .undefined: return ""
         case .function: return "[Function]"
         }
