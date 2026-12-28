@@ -293,4 +293,26 @@ struct FilterResultTests {
     func fileSizeOfString(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let urlizeEdgesCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ a|urlize }}|{{ b|urlize }}|{{ c|urlize }}",
+            context: #"{"a": "(\u0301http://a.com", "b": "http://a.com/\u0600.", "c": "http://a.com.\u0301"}"#,
+            output:
+                "(\u{301}http://a.com|<a href=\"http://a.com/\u{600}\" rel=\"noopener\">http://a.com/\u{600}</a>.|http://a.com.\u{301}"
+        ),
+        Jinja2Case(
+            template: "{{ 5|urlize }}|{{ ['<']|urlize }}|{{ none|urlize }}|{{ missing|urlize }}",
+            output: "5|[&#39;&lt;&#39;]|None|"
+        ),
+        Jinja2Case(
+            template: "{{ 'http://a.com'|urlize(nofollow=true, rel='x nofollow', target='_blank') }}",
+            output: "<a href=\"http://a.com\" rel=\"nofollow noopener x\" target=\"_blank\">http://a.com</a>"
+        ),
+    ]
+
+    @Test("urlize of other values, and beside punctuation", arguments: urlizeEdgesCases)
+    func urlizeEdges(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }
