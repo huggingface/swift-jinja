@@ -369,6 +369,18 @@ public enum Tests {
         return input.isInt
     }
 
+    /// Returns whether a value's string has cased letters and all of them have one case,
+    /// as Python's `islower()` and `isupper()` do.
+    private static func isCased(
+        _ value: Value?,
+        _ hasCase: (Unicode.Scalar.Properties) -> Bool
+    ) -> Bool {
+        let cased = (value ?? .undefined).description.unicodeScalars.map(\.properties).filter {
+            $0.isLowercase || $0.isUppercase || $0.generalCategory == .titlecaseLetter
+        }
+        return !cased.isEmpty && cased.allSatisfy(hasCase)
+    }
+
     /// Tests if a string is all lowercase.
     @Sendable public static func lower(
         _ args: [Value],
@@ -381,11 +393,7 @@ public enum Tests {
             parameters: ["value"]
         )
 
-        guard let input = arguments["value"] else { return false }
-        if case let .string(str) = input {
-            return str == str.lowercased()
-        }
-        return false
+        return isCased(arguments["value"], \.isLowercase)
     }
 
     /// Tests if a string is all uppercase.
@@ -400,11 +408,7 @@ public enum Tests {
             parameters: ["value"]
         )
 
-        guard let input = arguments["value"] else { return false }
-        if case let .string(str) = input {
-            return str == str.uppercased()
-        }
-        return false
+        return isCased(arguments["value"], \.isUppercase)
     }
 
     /// Tests if the input is true.
@@ -542,14 +546,9 @@ public enum Tests {
         )
 
         guard let a = arguments["a"], let b = arguments["b"] else { return false }
-        switch (a, b) {
-        case (.boolean, _), (_, .boolean), (.null, _), (_, .null):
-            // Python's `True`, `False`, and `None` are singletons,
-            // so `1 is sameas true` is false although `1 == true`.
-            return a == b
-        default:
-            return try a.compare(to: b) == 0
-        }
+        // Values have no identity, so equal values of the same type count as the same object.
+        // As in Python, `1 is sameas true` and `1 is sameas 1.0` are false.
+        return a == b
     }
 
     /// Tests if the input is in a sequence.
@@ -569,19 +568,8 @@ public enum Tests {
         }
 
         switch container {
-        case let .array(arr):
-            return try arr.contains { try $0.compare(to: input) == 0 }
-        case let .string(str):
-            if case let .string(searchStr) = input {
-                return str.contains(searchStr)
-            }
-            return false
-        case let .object(dict):
-            try Namespace.requireMapping(dict)
-            if let key = ObjectKey(input) {
-                return dict[key] != nil
-            }
-            return false
+        case .array, .string, .object:
+            return try input.isContained(in: container)
         default:
             return false
         }

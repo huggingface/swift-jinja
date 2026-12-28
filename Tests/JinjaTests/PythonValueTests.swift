@@ -67,4 +67,67 @@ struct PythonValueTests {
     func floorDivision(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let comparisonCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ {'a': 1, 'b': 2} == {'b': 2, 'a': 1} }}{{ {'a': 1, 'b': 2} != {'b': 2, 'a': 1} }}{{ {'a': 1, 'b': 2} == {'b': 1, 'a': 2} }}{{ {'a': 1} == {'a': 1, 'b': 2} }}",
+            output: "TrueFalseFalseFalse"
+        ),
+        Jinja2Case(
+            template:
+                "{{ {'a': 1, 'b': {'c': 1, 'd': 2.0}} in [{'b': {'d': 2, 'c': true}, 'a': 1}] }}{{ [{'a': 1, 'b': 2}] == [{'b': 2, 'a': 1}] }}",
+            output: "TrueTrue"
+        ),
+        Jinja2Case(
+            template: "{{ [{'a': 1, 'b': 2}] is in [[{'b': 2, 'a': 1}]] }}{{ {'a': none} == {'b': none} }}",
+            output: "TrueFalse"
+        ),
+        Jinja2Case(
+            template:
+                "{{ [[2, 'b'], [1, 'a']]|sort }}{{ [[1, 2], [1]]|min }}{{ [1, 2] < [1, 3] }}{{ [1] <= [1] }}{{ [[1, {'a': 1, 'b': 2}, 3], [1, {'b': 2, 'a': 1}, 2]]|sort }}{{ (1, 2) > (1,) }}",
+            output: "[[1, 'a'], [2, 'b']][1]TrueTrue[[1, {'b': 2, 'a': 1}, 2], [1, {'a': 1, 'b': 2}, 3]]True"
+        ),
+    ]
+
+    @Test("Equality, order, and membership", arguments: comparisonCases)
+    func comparison(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    static let membershipTestsCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ 2 is in ['a', 2] }}{{ missing is in ['a', none] }}{{ none is in [none] }}{{ true is in [1] }}{{ 'a' is in 'abc' }}{{ 'a' is in {'a': 1} }}{{ 1 is in {'a': 1} }}",
+            output: "TrueFalseTrueTrueTrueTrueFalse"
+        ),
+        Jinja2Case(
+            template:
+                "{{ [{'a': 1}, {}]|selectattr('a', 'in', [1, 'b'])|list }}{{ ['a', 1, none]|reject('in', [none, 'a'])|list }}",
+            output: "[{'a': 1}][1]"
+        ),
+        Jinja2Case(
+            template:
+                "{{ 1 is sameas 1 }}{{ 1 is sameas 'a' }}{{ none is sameas missing }}{{ 1 is sameas 1.0 }}{{ 'a' is not sameas 1 }}{{ [1] is sameas {'a': 1} }}{{ none is sameas none }}",
+            output: "TrueFalseFalseFalseTrueFalseTrue"
+        ),
+    ]
+
+    @Test("The in and sameas tests", arguments: membershipTestsCases)
+    func membershipTests(_ c: Jinja2Case) throws {
+        try c.check()
+    }
+
+    static let caseTestsCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ '' is lower }}{{ '1' is upper }}{{ 'aB' is lower }}{{ 'ab 1' is lower }}{{ 'AB_' is upper }}{{ none is upper }}{{ 1 is lower }}{{ missing is lower }}{{ '\u{DF}' is lower }}{{ '\u{65E5}' is upper }}{{ 0.0000001 is lower }}",
+            output: "FalseFalseFalseTrueTrueFalseFalseFalseTrueFalseTrue"
+        )
+    ]
+
+    @Test("The lower and upper tests", arguments: caseTestsCases)
+    func caseTests(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

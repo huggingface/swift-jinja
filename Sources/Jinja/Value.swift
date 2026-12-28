@@ -418,7 +418,10 @@ public enum Value: Sendable {
         }
     }
 
-    /// Compares the current value to another value.
+    /// Compares the current value to another value, as Python's `<` does.
+    ///
+    /// Two `none` or two undefined values have no order, so comparing them throws,
+    /// but they are equal as items of two lists.
     /// - Parameters:
     ///   - other: The value to compare the current value to
     /// - Throws: `JinjaError.runtime` if the values cannot be compared
@@ -438,6 +441,12 @@ public enum Value: Sendable {
             (.int, .boolean), (.double, .boolean):
             // Python orders booleans as the integers 0 and 1.
             return try booleanAsInt.compare(to: other.booleanAsInt)
+        case let (.array(a), .array(b)):
+            // Python compares lists by their first items that aren't equal, or else by length.
+            for (left, right) in zip(a, b) where !left.isEquivalent(to: right) {
+                return try left.compare(to: right)
+            }
+            return a.count < b.count ? -1 : a.count > b.count ? 1 : 0
         default:
             throw JinjaError.runtime(
                 "Cannot compare values of different types (\(self) and \(other))"
@@ -474,6 +483,7 @@ public enum Value: Sendable {
         case .null:
             return false
         case let .array(items):
+            // `==` is true for arrays that share storage, as Python's `in` is for the same object.
             return items.contains { self == $0 || self.isEquivalent(to: $0) }
         case let .string(str):
             guard case let .string(substr) = self else { return false }
@@ -496,6 +506,7 @@ public enum Value: Sendable {
     /// This is similar to `==`, but compares numbers as Python does:
     /// an `Int` and a `Double` are equivalent if they represent the same number,
     /// and `true` and `false` are equivalent to 1 and 0.
+    /// The order of an object's keys doesn't matter.
     ///
     /// - Parameters:
     ///   - other: The value to compare for equivalence.
@@ -529,13 +540,8 @@ public enum Value: Sendable {
         case let (.object(a), .object(b)):
             if let namespace = Namespace.get(a) { return namespace == Namespace.get(b) }
             if Namespace.get(b) != nil { return false }
-            guard a.count == b.count else { return false }
-            for ((keyA, valueA), (keyB, valueB)) in zip(a, b) {
-                if keyA != keyB || !valueA.isEquivalent(to: valueB) {
-                    return false
-                }
-            }
-            return true
+            return a.count == b.count
+                && a.allSatisfy { key, value in b[key].map(value.isEquivalent) ?? false }
         case let (.macro(a), .macro(b)):
             return a == b
         default:

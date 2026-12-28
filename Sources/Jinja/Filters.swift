@@ -296,7 +296,7 @@ public enum Filters {
         // which keeps equal items in their original order in both directions.
         let keyed = try items.map { (item: $0, key: try key($0)) }
         let ordered = try keyed.enumerated().sorted { a, b in
-            let comparison = try pythonOrder(.array(a.element.key), .array(b.element.key))
+            let comparison = try Value.array(a.element.key).compare(to: .array(b.element.key))
             if comparison == 0 { return a.offset < b.offset }
             return reverse ? comparison > 0 : comparison < 0
         }
@@ -331,7 +331,7 @@ public enum Filters {
 
         // As in Python, keys that can't be ordered throw.
         let sortedKeyedItems = try keyedItems.enumerated().sorted { lhs, rhs in
-            let comparison = try pythonOrder(lhs.element.normalized, rhs.element.normalized)
+            let comparison = try lhs.element.normalized.compare(to: rhs.element.normalized)
             if comparison == 0 { return lhs.offset < rhs.offset }
             return comparison < 0
         }.map(\.element)
@@ -658,7 +658,7 @@ public enum Filters {
         // which keeps equal entries in their original order in both directions.
         func sorted(_ keyed: [(entry: Value, key: Value)]) throws -> Value {
             let ordered = try keyed.enumerated().sorted { a, b in
-                let comparison = try pythonOrder(a.element.key, b.element.key)
+                let comparison = try a.element.key.compare(to: b.element.key)
                 if comparison == 0 { return a.offset < b.offset }
                 return reverse ? comparison > 0 : comparison < 0
             }
@@ -1355,7 +1355,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        try firstExtreme(args, kwargs: kwargs) { try pythonOrder($0, $1) > 0 }
+        try firstExtreme(args, kwargs: kwargs) { try $0.compare(to: $1) > 0 }
     }
 
     /// Returns the minimum value from an array.
@@ -1364,7 +1364,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        try firstExtreme(args, kwargs: kwargs) { try pythonOrder($0, $1) < 0 }
+        try firstExtreme(args, kwargs: kwargs) { try $0.compare(to: $1) < 0 }
     }
 
     /// Rounds a number to specified precision.
@@ -2413,33 +2413,12 @@ private func pythonSetKey(_ value: Value) -> Value {
         return Int(exactly: double).map(Value.int) ?? value
     case let .array(items):
         return .array(items.map(pythonSetKey))
+    case let .object(object) where Namespace.get(object) == nil:
+        // Equal dictionaries can have their keys in a different order.
+        var sorted = object.mapValues(pythonSetKey)
+        sorted.sort { $0.key < $1.key }
+        return .object(sorted)
     default:
         return value
     }
-}
-
-/// Orders two values as Python's `<` does.
-///
-/// Lists compare element by element:
-/// the first pair of elements that aren't equal decides the order,
-/// and otherwise the shorter list comes first.
-/// So two equal elements, such as two `none` or two undefined values, need no order,
-/// but comparing two such values directly throws, as it does in Python.
-///
-/// - Parameters:
-///   - lhs: The left-hand value.
-///   - rhs: The right-hand value.
-/// - Returns: A negative value if `lhs` precedes `rhs`,
-///   zero if they are equal,
-///   and a positive value if `lhs` follows `rhs`.
-/// - Throws: An error if Python can't order the values,
-///   or the first pair of elements that differ.
-private func pythonOrder(_ lhs: Value, _ rhs: Value) throws -> Int {
-    if case let .array(left) = lhs, case let .array(right) = rhs {
-        for (a, b) in zip(left, right) where !a.isEquivalent(to: b) {
-            return try pythonOrder(a, b)
-        }
-        return left.count < right.count ? -1 : left.count > right.count ? 1 : 0
-    }
-    return try lhs.compare(to: rhs)
 }
