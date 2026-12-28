@@ -139,7 +139,7 @@ public enum Tests {
         )
 
         guard let input = arguments["value"] else { return false }
-        switch integerForBoolean(input) {
+        switch input.booleanAsInt {
         case let .int(num):
             return num % 2 == 0
         case let .double(num):
@@ -164,7 +164,7 @@ public enum Tests {
         )
 
         guard let input = arguments["value"] else { return false }
-        switch integerForBoolean(input) {
+        switch input.booleanAsInt {
         case let .int(num):
             return num % 2 != 0
         case let .double(num):
@@ -192,7 +192,7 @@ public enum Tests {
         guard let value = arguments["value"], let divisor = arguments["divisor"] else {
             return false
         }
-        switch (integerForBoolean(value), integerForBoolean(divisor)) {
+        switch (value.booleanAsInt, divisor.booleanAsInt) {
         case let (.int(a), .int(b)):
             // `Int.min % -1` overflows in Swift; the remainder is 0.
             return b != 0 && a.remainderReportingOverflow(dividingBy: b).partialValue == 0
@@ -206,14 +206,6 @@ public enum Tests {
             return false
         }
     }
-
-    /// Returns a Boolean as the integer 1 or 0, and other values unchanged.
-    private static func integerForBoolean(_ value: Value) -> Value {
-        if case let .boolean(flag) = value { return .int(flag ? 1 : 0) }
-        return value
-    }
-
-    // MARK: - Comparison Tests
 
     /// Tests if a == b.
     @Sendable public static func eq(

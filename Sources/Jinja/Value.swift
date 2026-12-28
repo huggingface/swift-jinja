@@ -228,6 +228,9 @@ public enum Value: Sendable {
     /// - Throws: `JinjaError.runtime` if the values cannot be added
     public func add(with other: Value) throws -> Value {
         switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        case (.boolean, .boolean), (.boolean, .int), (.boolean, .double), (.int, .boolean), (.double, .boolean):
+            return try booleanAsInt.add(with: other.booleanAsInt)
         case let (.int(a), .int(b)):
             return .int(try checkedInt(a.addingReportingOverflow(b), "\(a) + \(b)"))
         case let (.double(a), .double(b)):
@@ -261,7 +264,8 @@ public enum Value: Sendable {
     ///   - other: The value to subtract from the current value
     /// - Throws: `JinjaError.runtime` if the values cannot be subtracted
     public func subtract(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             return .int(try checkedInt(a.subtractingReportingOverflow(b), "\(a) - \(b)"))
         case let (.double(a), .double(b)):
@@ -280,7 +284,8 @@ public enum Value: Sendable {
     ///   - other: The value to multiply the current value by
     /// - Throws: `JinjaError.runtime` if the values cannot be multiplied
     public func multiply(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             return .int(try checkedInt(a.multipliedReportingOverflow(by: b), "\(a) * \(b)"))
         case let (.double(a), .double(b)):
@@ -294,6 +299,8 @@ public enum Value: Sendable {
             return .string(try repeatedString(s, count: n))
         case let (.int(n), .string(s)):
             return .string(try repeatedString(s, count: n))
+        case let (.array(items), .int(n)), let (.int(n), .array(items)):
+            return .array(try repeatedItems(items, count: n))
         default:
             throw JinjaError.runtime("Cannot multiply values of these types (\(self) and \(other))")
         }
@@ -304,10 +311,11 @@ public enum Value: Sendable {
     ///   - other: The value to divide the current value by
     /// - Throws: `JinjaError.runtime` if the values cannot be divided
     public func divide(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             guard b != 0 else { throw JinjaError.runtime("Division by zero") }
-            return .double(Double(a) / Double(b))
+            return .double(quotient(a, b))
         case let (.double(a), .double(b)):
             guard b != 0 else { throw JinjaError.runtime("Division by zero") }
             return .double(a / b)
@@ -327,15 +335,22 @@ public enum Value: Sendable {
     ///   - other: The value to compute the modulo of the current value by
     /// - Throws: `JinjaError.runtime` if the values cannot be moduloed
     public func modulo(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             guard b != 0 else { throw JinjaError.runtime("Modulo by zero") }
             // `Int.min % -1` overflows in Swift; the remainder is 0.
             let remainder = a.remainderReportingOverflow(dividingBy: b).partialValue
             // Python's `%` takes the sign of the divisor; Swift's takes the sign of the dividend.
             return .int(remainder != 0 && (remainder < 0) != (b < 0) ? remainder + b : remainder)
+        case let (.double(a), .double(b)):
+            return .double(try floorDivision(a, b).remainder)
+        case let (.int(a), .double(b)):
+            return .double(try floorDivision(Double(a), b).remainder)
+        case let (.double(a), .int(b)):
+            return .double(try floorDivision(a, Double(b)).remainder)
         default:
-            throw JinjaError.runtime("Modulo operation requires integers (\(self) and \(other))")
+            throw JinjaError.runtime("Modulo operation requires numbers (\(self) and \(other))")
         }
     }
 
@@ -344,7 +359,8 @@ public enum Value: Sendable {
     ///   - other: The value to compute the floor division of the current value by
     /// - Throws: `JinjaError.runtime` if the values cannot be floor divided
     public func floorDivide(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             guard b != 0 else { throw JinjaError.runtime("Division by zero") }
             // Swift's integer division truncates toward zero; Python's `//` floors.
@@ -352,14 +368,11 @@ public enum Value: Sendable {
             let flooring = a % b != 0 && (a < 0) != (b < 0)
             return .int(flooring ? quotient - 1 : quotient)
         case let (.double(a), .double(b)):
-            guard b != 0 else { throw JinjaError.runtime("Division by zero") }
-            return .int(try truncatedInt(floor(a / b)))
+            return .double(try floorDivision(a, b).quotient)
         case let (.int(a), .double(b)):
-            guard b != 0 else { throw JinjaError.runtime("Division by zero") }
-            return .int(try truncatedInt(floor(Double(a) / b)))
+            return .double(try floorDivision(Double(a), b).quotient)
         case let (.double(a), .int(b)):
-            guard b != 0 else { throw JinjaError.runtime("Division by zero") }
-            return .int(try truncatedInt(floor(a / Double(b))))
+            return .double(try floorDivision(a, Double(b)).quotient)
         default:
             throw JinjaError.runtime(
                 "Cannot floor divide non-numeric values (\(self) and \(other))"
@@ -372,10 +385,11 @@ public enum Value: Sendable {
     ///   - other: The value to raise the current value to the power of
     /// - Throws: `JinjaError.runtime` if the values cannot be raised to a power
     public func power(by other: Value) throws -> Value {
-        switch (self, other) {
+        // Python's booleans are the integers 0 and 1.
+        switch (booleanAsInt, other.booleanAsInt) {
         case let (.int(a), .int(b)):
             guard b >= 0 else {
-                return .double(pow(Double(a), Double(b)))
+                return .double(try floatPower(Double(a), Double(b)))
             }
             // Exponentiation by squaring, which is exact where `pow` on doubles is not.
             var result = 1
@@ -392,11 +406,11 @@ public enum Value: Sendable {
             }
             return .int(result)
         case let (.double(a), .double(b)):
-            return .double(pow(a, b))
+            return .double(try floatPower(a, b))
         case let (.int(a), .double(b)):
-            return .double(pow(Double(a), b))
+            return .double(try floatPower(Double(a), b))
         case let (.double(a), .int(b)):
-            return .double(pow(a, Double(b)))
+            return .double(try floatPower(a, Double(b)))
         default:
             throw JinjaError.runtime(
                 "Cannot raise non-numeric values to a power (\(self) and \(other))"

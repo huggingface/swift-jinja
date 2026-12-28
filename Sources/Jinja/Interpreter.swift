@@ -892,7 +892,8 @@ enum Interpreter {
         case .not:
             return .boolean(!value.isTruthy)
         case .minus:
-            switch value {
+            // Python's booleans are the integers 0 and 1.
+            switch value.booleanAsInt {
             case let .double(n):
                 return .double(-n)
             case let .int(i):
@@ -901,9 +902,9 @@ enum Interpreter {
                 throw JinjaError.runtime("Cannot negate non-numeric value")
             }
         case .plus:
-            switch value {
-            case .double, .int:
-                return value
+            switch value.booleanAsInt {
+            case let number where number.isInt || number.isDouble:
+                return number
             default:
                 throw JinjaError.runtime("Cannot apply unary plus to non-numeric value")
             }

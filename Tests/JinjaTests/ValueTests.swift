@@ -608,9 +608,7 @@ struct ValueTests {
         #expect(try Value.string("val:").add(with: .int(1)) == .string("val:1"))
         #expect(try Value.int(1).add(with: .string(":val")) == .string("1:val"))
         #expect(try Value.array([.int(1)]).add(with: .array([.int(2)])) == .array([.int(1), .int(2)]))
-        #expect(throws: JinjaError.self) {
-            _ = try Value.boolean(true).add(with: .int(1))
-        }
+        #expect(try Value.boolean(true).add(with: .int(1)) == .int(2))
     }
 
     @Test("Subtract operation")
@@ -659,9 +657,7 @@ struct ValueTests {
         #expect(throws: JinjaError.self) {
             _ = try Value.int(10).modulo(by: .int(0))
         }
-        #expect(throws: JinjaError.self) {
-            _ = try Value.double(10.0).modulo(by: .double(3.0))
-        }
+        #expect(try Value.double(10.0).modulo(by: .double(3.0)) == .double(1))
     }
 
     @Test("Floor divide operation")
@@ -673,7 +669,7 @@ struct ValueTests {
         #expect(try Value.int(7).floorDivide(by: .int(-2)) == .int(-4))
         #expect(try Value.int(-7).floorDivide(by: .int(-2)) == .int(3))
         #expect(try Value.int(-6).floorDivide(by: .int(2)) == .int(-3))
-        #expect(try Value.double(7.5).floorDivide(by: .double(2.0)) == .int(3))
+        #expect(try Value.double(7.5).floorDivide(by: .double(2.0)) == .double(3))
         #expect(throws: JinjaError.self) {
             _ = try Value.int(1).floorDivide(by: .int(0))
         }
@@ -834,12 +830,12 @@ struct ValueTests {
 
     @Test("Double floor divide double")
     func doubleFloorDivideDouble() throws {
-        #expect(try Value.double(7.5).floorDivide(by: .double(2.0)) == .int(3))
+        #expect(try Value.double(7.5).floorDivide(by: .double(2.0)) == .double(3))
     }
 
     @Test("Int floor divide double")
     func intFloorDivideDouble() throws {
-        #expect(try Value.int(7).floorDivide(by: .double(2.0)) == .int(3))
+        #expect(try Value.int(7).floorDivide(by: .double(2.0)) == .double(3))
     }
 
     // MARK: - Compare Mixed Types
