@@ -520,6 +520,11 @@ func pythonPercentFormat(string: String, args: [Value], mapping: Value? = nil) t
             result.append(scalar)
             continue
         }
+        // `%5%` isn't a percent sign, but a conversion that Python doesn't have.
+        if scalars.first == "%" {
+            result.append(scalars.removeFirst())
+            continue
+        }
 
         var key: String?
         if scalars.first == "(" {
@@ -562,11 +567,6 @@ func pythonPercentFormat(string: String, args: [Value], mapping: Value? = nil) t
         // Python ignores C's length modifiers.
         if let modifier = scalars.first, ["h", "l", "L"].contains(modifier) { scalars.removeFirst() }
         guard let conversion = scalars.popFirst() else { throw JinjaError.runtime("incomplete format") }
-        if conversion == "%" {
-            result.append("%")
-            continue
-        }
-
         let value: Value
         if let key {
             guard case let .object(items) = mapping, let named = items[.string(key)] else {

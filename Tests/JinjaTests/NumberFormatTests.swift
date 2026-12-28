@@ -108,10 +108,23 @@ struct NumberFormatTests {
             "{{ '%(a)s' % [1] }}",
             "{{ '%(a)s' % {'b': 1} }}",
             "{{ 'a' % namespace(a=1) }}",
+            "{{ '%5%' % {} }}",
+            "{{ '%s%5%' % 1 }}",
+            "{{ '%s%-%' % (1, 2) }}",
+            "{{ '%(a)%' % {'a': 1} }}",
+            "{{ '%5%'|format }}",
             "{{ 1 % 'a' }}",
         ]
     )
     func refusedPercentOperator(_ template: String) {
         #expect(throws: JinjaError.self) { try Template(template).render(["x": .null]) }
+    }
+
+    /// A string that is copied for each field takes minutes here.
+    @Test("many replacement fields take linear time", .timeLimit(.minutes(1)))
+    func manyFields() throws {
+        let fields = 1_000_000
+        let result = try Template("{{ x.format(1) }}").render(["x": .string(String(repeating: "{0}", count: fields))])
+        #expect(result.utf8.count == fields)
     }
 }
