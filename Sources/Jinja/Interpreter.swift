@@ -731,7 +731,7 @@ enum Interpreter {
         case .identifier(let name):
             env[name] = value
         case .tuple(let expressions):
-            guard case let .array(values) = value else {
+            guard let values = try unpackedValues(of: value) else {
                 throw JinjaError.runtime("Cannot unpack non-array value for tuple assignment.")
             }
             guard expressions.count == values.count else {
@@ -984,6 +984,15 @@ enum Interpreter {
         throw JinjaError.runtime("Unknown filter: \(filterName)")
     }
 
+    /// The values that Python unpacks a value into, or `nil` if it can't unpack the value.
+    private static func unpackedValues(of value: Value) throws -> [Value]? {
+        if case let .object(object) = value, Filters.isGroup(object) {
+            // As in `{% for city, users in users|groupby('city') %}`.
+            return Array(object.values)
+        }
+        return try Filters.iterableItems(value)
+    }
+
     /// Assigns an item of a for loop to the loop variables.
     private static func bindLoopVariables(
         _ loopVar: Statement.LoopVar,
@@ -994,8 +1003,7 @@ enum Interpreter {
         case let .single(varName):
             env[varName] = item
         case let .tuple(varNames):
-            // Arrays unpack by position, as in Python.
-            guard case let .array(values) = item else {
+            guard let values = try unpackedValues(of: item) else {
                 throw JinjaError.runtime(
                     "Cannot unpack \(typeName(of: item)) into \(varNames.count) loop variables"
                 )
@@ -1181,10 +1189,19 @@ enum Interpreter {
         let stopVal = try stop.map { try evaluateExpression($0, env: env) }
         let stepVal = try step.map { try evaluateExpression($0, env: env) }
 
+        // Python slices sequences by integers and `none`, and refuses anything else.
+        guard value.isArray || value.isString else {
+            throw JinjaError.runtime("Slice requires array or string, not \(typeName(of: value))")
+        }
+        let bounds = [startVal, stopVal, stepVal].map { ($0 ?? .null).booleanAsInt }
+        if let bound = bounds.first(where: { !$0.isInt && !$0.isNull }) {
+            throw JinjaError.runtime("Slice bounds must be integers or none, not \(typeName(of: bound))")
+        }
+
         let step: Int
-        if let s = stepVal, case let .int(val) = s {
-            if val == 0 { throw JinjaError.runtime("Slice step cannot be zero") }
-            step = val
+        if case let .int(value) = bounds[2] {
+            if value == 0 { throw JinjaError.runtime("Slice step cannot be zero") }
+            step = value
         } else {
             step = 1
         }
@@ -1193,7 +1210,7 @@ enum Interpreter {
         case .array(let items):
             let count = items.count
 
-            let (startIdx, stopIdx) = sliceIndices(start: startVal, stop: stopVal, step: step, count: count)
+            let (startIdx, stopIdx) = sliceIndices(start: bounds[0], stop: bounds[1], step: step, count: count)
 
             var result: [Value] = []
             for i in stride(from: startIdx, to: stopIdx, by: step) {
@@ -1206,7 +1223,7 @@ enum Interpreter {
         case .string(let str):
             let count = str.count
 
-            let (startIdx, stopIdx) = sliceIndices(start: startVal, stop: stopVal, step: step, count: count)
+            let (startIdx, stopIdx) = sliceIndices(start: bounds[0], stop: bounds[1], step: step, count: count)
 
             if step == 1 {
                 // A contiguous run of characters; offset each bound once.

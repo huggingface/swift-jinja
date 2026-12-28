@@ -144,4 +144,36 @@ struct PythonValueTests {
     func floatText(_ c: Jinja2Case) throws {
         try c.check()
     }
+
+    static let unpackingCases: [Jinja2Case] = [
+        Jinja2Case(
+            template: "{{ 5[1:] is undefined }}{{ {'a':1}[1:] is undefined }}{{ none[::2] is undefined }}",
+            output: "TrueTrueTrue"
+        ),
+        Jinja2Case(
+            template:
+                "{{ [1,2,3,4][-1:0:-1] }}{{ [1,2,3][5:-9:-2] }}{{ 'abc'[::-1] }}{{ [1,2,3][true:] }}{{ [1,2,3]['a':] is undefined }}{{ [1,2,3][1.0:] is undefined }}",
+            output: "[4, 3, 2][3, 1]cba[2, 3]TrueTrue"
+        ),
+        Jinja2Case(
+            template:
+                "{{ [1, 2, 3][-2:none:none] }}{{ 'abcd'[10:-10:-2] }}{{ [1,2,3,4][-3:-1:1] }}{{ [1,2,3][:-9:-1] }}",
+            output: "[2, 3]db[2, 3][3, 2, 1]"
+        ),
+        Jinja2Case(
+            template:
+                "{% for g, items in [{'a': 1, 'b': 2}, {'a': 0}, {'a': 1}]|groupby('a') %}{{ g }}{{ items|length }}{% endfor %}",
+            output: "0112"
+        ),
+        Jinja2Case(
+            template:
+                "{% for a, b in ['xy', {'k': 1, 'l': 2}, [3, 4]] %}{{ a }}{{ b }}{% endfor %}{% set c, d = 'zw' %}{{ d }}",
+            output: "xykl34w"
+        ),
+    ]
+
+    @Test("Slices, and unpacking of groups and strings", arguments: unpackingCases)
+    func unpacking(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }

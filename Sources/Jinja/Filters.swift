@@ -193,7 +193,7 @@ public enum Filters {
 
     /// The items Jinja2 iterates over: an array's elements, a string's characters,
     /// or a mapping's keys. Other values have none.
-    fileprivate static func iterableItems(_ value: Value) throws -> [Value]? {
+    static func iterableItems(_ value: Value) throws -> [Value]? {
         switch value {
         case let .array(items):
             return items
@@ -303,6 +303,21 @@ public enum Filters {
         return .array(ordered.map(\.element.item))
     }
 
+    /// The dictionary that `groupby` copies for each group.
+    ///
+    /// Setting the value of a key that exists doesn't copy the storage of the keys,
+    /// so every group shares that storage with this dictionary, and no other dictionary does.
+    private static let emptyGroup: OrderedDictionary<ObjectKey, Value> = ["grouper": .null, "list": .null]
+
+    /// Whether a dictionary is a group from `groupby`, which is a pair in Jinja2,
+    /// and not a dictionary with the same keys.
+    static func isGroup(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
+        func storage(_ object: OrderedDictionary<ObjectKey, Value>) -> UnsafePointer<ObjectKey>? {
+            object.keys.elements.withUnsafeBufferPointer(\.baseAddress)
+        }
+        return object.count == emptyGroup.count && storage(object) == storage(emptyGroup)
+    }
+
     /// Groups items by a given attribute.
     @Sendable public static func groupby(
         _ args: [Value],
@@ -346,10 +361,10 @@ public enum Filters {
         }
 
         let result = grouped.map { group in
-            Value.object([
-                "grouper": group.displayKey,
-                "list": .array(group.items),
-            ])
+            var object = emptyGroup
+            object["grouper"] = group.displayKey
+            object["list"] = .array(group.items)
+            return Value.object(object)
         }
         return .array(result)
     }
