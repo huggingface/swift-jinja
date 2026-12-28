@@ -335,6 +335,11 @@ struct FilterResultTests {
             template: "{{ {'a': 1}|attr('a') is defined }}{{ namespace(a=1)|attr('a') }}{{ 'x'|attr(name='upper')() }}",
             output: "False1X"
         ),
+        Jinja2Case(
+            template:
+                "{% set r = {'reset': range} %}{% set c = {'cycle': range} %}{{ r|list }}{{ r|length }}{{ r|attr('reset') is defined }}{{ c|list }}{{ c|attr('cycle') is defined }}",
+            output: "['reset']1False['cycle']False"
+        ),
     ]
 
     @Test("attr of loop, groups, cyclers, and other values", arguments: attributeCases)

@@ -306,11 +306,16 @@ public enum Filters {
     /// Whether a dictionary stands for one of Jinja2's objects that has attributes, not keys:
     /// a group, `loop`, or a cycler.
     private static func hasAttributes(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
-        isGroup(object) || isCycler(object) || object["cycle"]?.isFunction == true
+        isGroup(object) || isCycler(object) || isLoop(object)
     }
 
     private static func isCycler(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
-        object["reset"]?.isFunction == true
+        object.count == 3 && object["current"] != nil
+            && object["next"]?.isFunction == true && object["reset"]?.isFunction == true
+    }
+
+    private static func isLoop(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
+        object["index0"]?.isInt == true && object["cycle"]?.isFunction == true
     }
 
     /// Groups items by a given attribute.
