@@ -328,7 +328,14 @@ enum Interpreter {
             return .array(values)  // Tuples are represented as arrays in the runtime
 
         case let .object(pairs):
-            let dict = try pairs.mapValues { try evaluateExpression($0, env: env) }
+            var dict = OrderedDictionary<ObjectKey, Value>(minimumCapacity: pairs.count)
+            for (keyExpression, valueExpression) in pairs {
+                let keyValue = try evaluateExpression(keyExpression, env: env)
+                guard let key = ObjectKey(keyValue) else {
+                    throw JinjaError.runtime("Object key must be a string or integer, not \(typeName(of: keyValue))")
+                }
+                dict[key] = try evaluateExpression(valueExpression, env: env)
+            }
             return .object(dict)
 
         case let .identifier(name):
@@ -1167,7 +1174,7 @@ enum Interpreter {
         case let .array(values), let .tuple(values):
             return values.contains(where: readsLaterItems)
         case let .object(pairs):
-            return pairs.values.contains(where: readsLaterItems)
+            return pairs.contains { readsLaterItems($0.key) || readsLaterItems($0.value) }
         case let .unary(_, operand):
             return readsLaterItems(operand)
         case let .binary(_, left, right):

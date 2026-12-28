@@ -177,7 +177,7 @@ enum ScopeAnalyzer {
         case let .array(values), let .tuple(values):
             return names(in: values)
         case let .object(pairs):
-            return names(in: pairs.values)
+            return names(in: pairs.keys).union(names(in: pairs.values))
         case let .unary(_, operand):
             return names(in: operand)
         case let .binary(_, left, right):

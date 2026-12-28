@@ -679,10 +679,10 @@ struct Parser: Sendable {
             return .array(elements)
         case .openBrace:
             advance()
-            var pairs: OrderedDictionary<ObjectKey, Expression> = [:]
+            var pairs: OrderedDictionary<Expression, Expression> = [:]
             if !check(.closeBrace) {
                 repeat {
-                    let key: ObjectKey
+                    let key: Expression
                     if check(.string) {
                         let keyToken = try consume(
                             .string,
@@ -694,7 +694,8 @@ struct Parser: Sendable {
                             .identifier,
                             message: "Expected identifier for object key."
                         )
-                        key = .string(String(keyToken.value))
+                        // As in Python, the key is the value of the variable.
+                        key = .identifier(String(keyToken.value))
                     } else if check(.number) {
                         let keyToken = try consume(
                             .number,
@@ -705,7 +706,7 @@ struct Parser: Sendable {
                                 "Expected integer for numeric object key. Got \(describe(keyToken)) instead."
                             )
                         }
-                        key = .int(try parseIntegerLiteral(keyToken))
+                        key = .integer(try parseIntegerLiteral(keyToken))
                     } else {
                         throw JinjaError.parser(
                             "Expected string literal, identifier, or integer for object key. Got \(describe(peek())) instead."
