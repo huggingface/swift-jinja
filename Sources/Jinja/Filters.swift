@@ -190,6 +190,7 @@ public enum Filters {
             return str.map { .string(String($0)) }
         case let .object(dict):
             try Namespace.requireMapping(dict)
+            guard !isCycler(dict) else { throw JinjaError.runtime("Cycler is not iterable") }
             return isGroup(dict) ? Array(dict.values) : dict.keys.map(Value.init)
         case .undefined:
             // Jinja2's `Undefined` iterates as an empty sequence.
@@ -300,6 +301,16 @@ public enum Filters {
     /// unpacks the same way, unlike in Jinja2, where it unpacks into its keys.
     static func isGroup(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
         object.count == 2 && object.keys.elementsEqual(["grouper", "list"])
+    }
+
+    /// Whether a dictionary stands for one of Jinja2's objects that has attributes, not keys:
+    /// a group, `loop`, or a cycler.
+    private static func hasAttributes(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
+        isGroup(object) || isCycler(object) || object["cycle"]?.isFunction == true
+    }
+
+    private static func isCycler(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
+        object["reset"]?.isFunction == true
     }
 
     /// Groups items by a given attribute.
@@ -608,16 +619,17 @@ public enum Filters {
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
-            parameters: ["attribute"],
-            defaults: [:]
+            parameters: ["name"],
+            aliases: ["attribute": "name"]
         )
 
-        guard case let .string(attribute) = arguments["attribute"] else {
-            throw JinjaError.runtime("attr filter requires attribute parameter")
+        guard case let .string(attribute) = arguments["name"] else {
+            throw JinjaError.runtime("attr filter requires a string name")
         }
 
-        // Like Python's `getattr`, find a dictionary's methods, but not its keys.
         if case let .object(object) = obj, Namespace.get(object) == nil {
+            if hasAttributes(object) { return object[.string(attribute)] ?? .undefined }
+            // Like Python's `getattr`, find a dictionary's methods, but not its keys.
             guard ["items", "get", "keys", "values"].contains(attribute) else { return .undefined }
         }
         return try PropertyMembers.evaluate(obj, attribute)
