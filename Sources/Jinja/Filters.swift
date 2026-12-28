@@ -898,6 +898,9 @@ public enum Filters {
             bytes = num
         case let .int(num):
             bytes = Double(num)
+        case let .string(text):
+            guard let num = pythonFloat(pythonNumericText(text)) else { return .string("") }
+            bytes = num
         default:
             return .string("")
         }

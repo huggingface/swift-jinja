@@ -280,4 +280,17 @@ struct FilterResultTests {
     func refusedRounding(_ template: String) {
         #expect(throws: JinjaError.self) { try Template(template).render(["x": .null]) }
     }
+
+    static let fileSizeOfStringCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ '3'|filesizeformat }}|{{ ' 3e3 '|filesizeformat }}|{{ '-5'|filesizeformat }}|{{ '1'|filesizeformat }}|{{ '1_000'|filesizeformat }}|{{ '1500'|filesizeformat(true) }}|{{ 'inf'|filesizeformat }}",
+            output: "3 Bytes|3.0 kB|-5 Bytes|1 Byte|1.0 kB|1.5 KiB|inf YB"
+        )
+    ]
+
+    @Test("filesizeformat of a string", arguments: fileSizeOfStringCases)
+    func fileSizeOfString(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }
