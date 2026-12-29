@@ -31,7 +31,7 @@ syntax tree and context (reduce.py) while the signature and label stay the same.
 
 `check` reads a run's diffs.jsonl, writes reproducers.jsonl (every minimized
 case) and failures.jsonl, and exits with status 1 if any case crashed,
-timed out, or has no label.  It also exits with status 1 if
+timed out, has no label, or has an unfinished search.  It also exits with status 1 if
 the run did not finish, compared no template with Jinja2, or had the Jinja2
 process crash or hang on more than 1% of renders, because a case that Jinja2
 can't render is skipped.  `run` stops at once if either engine can't render
@@ -92,8 +92,18 @@ def diff_fingerprint(jr, sr):
     return (ab(da), ab(db))
 
 
-# The time to look for the cause of one case.  A case that takes longer has no label.
-EXPLAIN_SECONDS = 20
+
+
+# The most renders in the search for the cause of one case.
+# It is more than the search needs now, and the search doesn't depend on the speed of the machine.
+SEARCH_RENDERS = 160
+
+# A guard against a search that hangs, which a label must not depend on: a render takes about a millisecond.
+SEARCH_SECONDS = 120
+
+
+class Unfinished(Exception):
+    """The search for the cause of a case stopped before it had an answer."""
 
 
 class Oracle:
@@ -117,45 +127,57 @@ class Oracle:
         """Record in jr["standins"] the stand-ins that make Jinja2 agree with swift-jinja.
 
         See standins.py.  Two errors agree only if known.py says that they have the same cause.
+        jr["unfinished"] says why the search stopped before it had an answer.
         """
         if cls not in ("a", "b", "c"):
             return jr
+        try:
+            names = self.find_standins(case, sr)
+        except Unfinished as reason:
+            return {**jr, "unfinished": str(reason)}
+        if not names:
+            return jr
+        # The compiler writes the constant infinity as the name `inf`, and NaN as `nan`.
+        if re.fullmatch(r"NameError: name '(inf|nan)' is not defined", jr.get("error") or ""):
+            names = (oracle.STANDIN_FOLDING, *(name for name in names if name != oracle.STANDIN_FOLDING))
+        return {**jr, "standins": list(names)}
 
+    def find_standins(self, case, sr):
+        """The stand-ins that make Jinja2 agree with a result of swift-jinja, or None."""
         renders = {}
-
-        def render(names):
-            if names not in renders:
-                renders[names] = self.j.render({**case, "standins": names})
-            return renders[names]
-
-        # A render can take seconds, as for a list that is repeated a billion times.
-        deadline = time.monotonic() + EXPLAIN_SECONDS
+        deadline = time.monotonic() + SEARCH_SECONDS
 
         def agrees(names):
-            if time.monotonic() > deadline:
-                return False
-            result = render(names)
+            if names not in renders:
+                if len(renders) == SEARCH_RENDERS:
+                    raise Unfinished(f"no answer after {SEARCH_RENDERS} renders")
+                renders[names] = self.j.render({**case, "standins": names})
+                if renders[names].get("error") == "TIMEOUT" or time.monotonic() > deadline:
+                    raise Unfinished("Jinja2 is too slow")
+            result = renders[names]
             both = classify(result, sr)
             return both == "match" or both == "d" and known.same_cause(result["error"], sr["error"])
 
         if agrees((oracle.STANDIN_FOLDING,)):
-            return {**jr, "standins": [oracle.STANDIN_FOLDING]}
-        # The compiler writes the constant infinity as the name `inf`, and NaN as `nan`.
-        folding = re.fullmatch(r"NameError: name '(inf|nan)' is not defined", jr.get("error") or "")
+            return (oracle.STANDIN_FOLDING,)
         every = oracle.STANDIN_TYPES + oracle.STANDIN_LENIENCIES
         # A stand-in can also change a part of the template that both engines render alike,
         # so try each group without one stand-in, and each stand-in alone.
         groups = [oracle.STANDIN_TYPES, every]
         groups += [tuple(n for n in group if n != name) for group in groups for name in group]
-        for names in groups + [(name,) for name in every]:
-            if not agrees(names):
-                continue
-            for name in names:
-                rest = tuple(n for n in names if n != name)
+        names = next(filter(agrees, groups + [(name,) for name in every]), None)
+        # Leave out the stand-ins that the case doesn't need: first half of them at once, and then fewer.
+        size = len(names or ()) // 2
+        while size:
+            start = 0
+            while start < len(names):
+                rest = names[:start] + names[start + size:]
                 if rest and agrees(rest):
                     names = rest
-            return {**jr, "standins": ([oracle.STANDIN_FOLDING] if folding else []) + list(names)}
-        return jr
+                else:
+                    start += size
+            size //= 2
+        return names
 
     def labeled(self, case):
         """Run a case, and also return its known.py label, or None if its cause isn't known."""
@@ -327,7 +349,7 @@ def cmd_check(args):
         causes[label or "UNLABELED"] += 1
         if "min" in rec:
             reproducers.append(reproducer(rec, label))
-        if rec["class"] in ("crash", "timeout") or label is None:
+        if rec["class"] in ("crash", "timeout") or label in (None, known.UNFINISHED):
             failures.append(reproducer(rec, label))
     # The oracle logs every swift-jinja crash or hang, including reduction candidates
     # that never reach diffs.jsonl, so check that log too.
@@ -350,8 +372,8 @@ def cmd_check(args):
     print("Differing cases by cause:")
     for label, count in causes.most_common():
         print(f"  {count:6d} {label}")
-    kinds = collections.Counter("crash" if f["class"] == "crash" else "timeout" if f["class"] == "timeout"
-                                else "new cause" for f in failures)
+    kinds = collections.Counter(f["class"] if f["class"] in ("crash", "timeout") else f["label"] or "new cause"
+                                for f in failures)
     print(f"{len(reproducers)} minimized reproducers in {out / 'reproducers.jsonl'}")
     for problem in problems:
         print(f"The run is not usable: {problem}.")

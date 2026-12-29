@@ -6,6 +6,7 @@ Most of these render each template with Jinja2 and swift-jinja, so build jinja-r
 """
 
 import unittest
+import unittest.mock
 
 import fuzz
 import known
@@ -213,6 +214,15 @@ class RenderedLabelTests(unittest.TestCase):
         self.assertEqual([self.engines.labeled(case)[3] for _ in range(3)], ["filter-value"] * 3)
         case = {**case, "template": "{{ s|random }}", "context": {"s": [*range(1000)]}}
         self.assertEqual(len({self.engines.j.render(case)["output"] for _ in range(5)}), 1)
+
+    def test_a_search_that_stops_has_its_own_category(self):
+        case = {"template": "{{ (1,) }}", "context": {}, "mode": "default", "options": {}}
+        with unittest.mock.patch.object(fuzz, "SEARCH_RENDERS", 3):
+            self.assertEqual(self.engines.labeled(case)[3], known.UNFINISHED)
+        # A search without an answer ends before the limit.
+        jr = self.engines.j.render(case)
+        wrong = {"ok": True, "output": "wrong"}
+        self.assertIsNone(self.engines.with_label(case, jr, wrong, "a")[3])
 
     def test_some_stand_ins_explain_a_case_that_all_of_them_do_not(self):
         for template, label in [

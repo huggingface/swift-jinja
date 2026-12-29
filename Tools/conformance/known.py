@@ -75,6 +75,9 @@ STANDINS = {
 }
 assert set(STANDINS) == {*oracle.STANDIN_TYPES, oracle.STANDIN_FOLDING, *oracle.STANDIN_LENIENCIES}
 
+# The label of a case if the search for its cause stopped before it had an answer.
+UNFINISHED = "unfinished-search"
+
 # Errors of both engines that have the same cause: (pattern of Jinja2's error, pattern of swift-jinja's error).
 # Jinja2 raises its error with a stand-in.  Any other pair of errors is a difference,
 # unless the two messages are the same.
@@ -112,9 +115,11 @@ def label(case, jr, sr, cls):
         return cls
     if jr.get("standins"):
         return "+".join(jr["standins"])
+    if jr.get("unfinished"):
+        return UNFINISHED
     return None
 
 
 def describe():
     """The description of each part of a label."""
-    return STANDINS
+    return {**STANDINS, UNFINISHED: "fuzz.py stopped before it knew whether the difference has a known cause"}

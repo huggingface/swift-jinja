@@ -193,8 +193,12 @@ A label can't tell two faults with the same category of error apart,
 such as a false overflow before a genuine one.
 An error doesn't show the output before it, so nothing checks that output either.
 
+The search for a label has a limit on its renders, and not on its time,
+so a label doesn't depend on the speed of the machine.
+A case that reaches the limit, or whose renders hang, has the label `unfinished-search`.
+
 The job fails if swift-jinja crashes or hangs on a case,
-or if a differing case has no label.
+or if a differing case has no label or an unfinished search.
 A case is skipped when Jinja2 can't render it,
 so the job also fails if either engine can't render a simple template at the start,
 if no template was compared,
