@@ -245,6 +245,9 @@ class RenderedLabelTests(unittest.TestCase):
             ("UndefinedError: 'a' is undefined", "Cannot add values of different types (1 and 2)"),
             ("ZeroDivisionError: division by zero", "Integer overflow in 1 + 1"),
             ("KeyError: 'a'", ""),
+            ("KeyError: slice(None, None, None)", "format is missing the key 'a'"),
+            ("TypeError: '<' not supported between instances of 'dict' and 'dict'", "json.dumps cannot sort mixed key types"),
+            ("TypeError: '<' not supported between instances of 'int' and 'NoneType'", "json.dumps cannot sort mixed key types"),
         ]:
             self.assertFalse(errors.same_cause(jinja, f'JinjaError: runtime("{swift}")'), (jinja, swift))
         self.assertTrue(errors.same_cause("TemplateError: a", 'TemplateException: TemplateException(message: Optional("a"))'))

@@ -14,6 +14,7 @@ import re
 # A message of each engine: the type and the text of Jinja2's error, and the text of swift-jinja's.
 NOT_ITERABLE = r"TypeError: ('[\w.]+' object is not (iterable|reversible)|cannot unpack non-iterable )"
 NOT_ORDERED = r"TypeError: '[<>]=?' not supported between instances of "
+MIXED_KEYS = r"TypeError: '<' not supported between instances of '(str' and '(int|float|bool)|(int|float|bool)' and 'str)'"
 NOT_INTEGER = r"TypeError: '\w+' object cannot be interpreted as an integer"
 BAD_SLICE = r"TypeError: slice indices must be integers or None"
 NO_REPEAT = r"TypeError: can't multiply sequence by non-int of type "
@@ -96,7 +97,7 @@ SAME_ERRORS = [
     (r"TypeError: (%\w format: an? [\w ]+ is required|must be real number)|TypeError: an undefined value is not a number",
      r"%\w format: a number is required"),
     (r"TypeError: unsupported format string passed to ", r"Unsupported format string for a value"),
-    (r"KeyError: ", r"format is missing the key|format\(\) is missing keyword argument"),
+    (r"KeyError: ['\"]", r"format is missing the key|format\(\) is missing keyword argument"),
     (r"ValueError: (Sign|'=' alignment|Alternate form|Negative zero coercion \(z\)|Cannot specify).* string format specifier",
      r"Format specifier isn't allowed for a string"),
     (r"ValueError: .* not allowed with integer format specifier 'c'|OverflowError: %c arg not in range", r"Integer can't be formatted as a character"),
@@ -124,7 +125,7 @@ SAME_ERRORS = [
     (rf"{BAD_SLICE}|AttributeError: '\w+' object has no attribute 'rsplit'", r"truncate filter can only shorten a string"),
     (r"TypeError: sum\(\) can't sum strings", r"sum filter can't add strings"),
     (NO_REPEAT, r"tojson indent must be"),
-    (NOT_ORDERED, r"json.dumps cannot sort mixed"),
+    (MIXED_KEYS, r"json.dumps cannot sort mixed"),
     (r"TypeError: make_encoder\(\) argument \d must be str", r"tojson separators must be a pair of strings"),
     (r"TypeError: Object of type \w+ is not JSON serializable", r"Object of type \w+ is not JSON serializable|Namespace is not a mapping"),
 ]
