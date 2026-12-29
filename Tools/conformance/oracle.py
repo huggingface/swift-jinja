@@ -29,6 +29,18 @@ RENDER_PACKAGE = HERE / "jinja-render"
 RENDER_BIN = RENDER_PACKAGE / ".build" / "release" / "jinja-render"
 JINJA2_SERVER = HERE / "jinja2_server.py"
 
+# The stand-ins in standins.py: for types that swift-jinja doesn't have,
+# and for templates that it accepts and Jinja2 rejects.
+# With any stand-in, Jinja2 doesn't evaluate constants when it compiles a template;
+# STANDIN_FOLDING changes nothing else.
+STANDIN_TYPES = ("tuple", "range", "view", "generator", "markup", "callable", "loop", "identity",
+                 "nan", "complex", "group", "bigint", "limit", "fraction",
+                 "key-undefined", "key-none", "key-fraction", "key-function", "key-number", "key-tuple", "key-object")
+STANDIN_FOLDING = "folding"
+STANDIN_LENIENCIES = ("undefined", "str-add", "in", "test", "items", "unique", "round", "test-keywords",
+                      "filter-value", "filter-argument", "ns-attr", "unused-caller",
+                      "loopctl-outside", "condexpr-in-tag")
+
 
 def corpus_dir(arg=None):
     """The corpus directory: arg, else $JINJA_CONFORMANCE_CORPUS, else .build/conformance-corpus."""
@@ -145,11 +157,12 @@ def classify(jr, sr):
     skip     the Jinja2 side is unusable (it crashed, hung, or printed an object address)
     """
     se = str(sr.get("error", ""))
+    je = str(jr.get("error", ""))
     if se.startswith("CRASH"):
         return "crash"
-    if se.startswith("TIMEOUT"):
+    # If Jinja2 hangs too, the template has too much work for both, such as a string that doubles in a loop.
+    if se.startswith("TIMEOUT") and not je.startswith("TIMEOUT"):
         return "timeout"
-    je = str(jr.get("error", ""))
     if je.startswith(("TIMEOUT", "CRASH", "HARNESS")) or se.startswith("HARNESS"):
         return "skip"
     if jr["ok"] and ADDR.search(jr["output"]):

@@ -1,391 +1,411 @@
-"""Focused checks for known-difference classification."""
+"""Checks for the fuzzer's labels.
 
+Most of these render each template with Jinja2 and swift-jinja, so build jinja-render first:
+  swift build -c release --package-path Tools/conformance/jinja-render
+  uv run Tools/conformance/test_known.py
+"""
+
+import re
 import unittest
+import unittest.mock
 
+import errors
+import fuzz
 import known
+import oracle
 
 
-class FixedDifferenceTests(unittest.TestCase):
-    def label(self, template, jinja, swift, context=None, cls="a"):
+# Swift source text: an interpolation, whose parentheses nest once, a string on one line, and a comment.
+INTERPOLATION = r"\\\((?:[^()]|\([^()]*\))*\)"
+STRING = rf'"(?:[^"\\\n]|{INTERPOLATION}|\\.)*"'
+RAW_STRING = r'(#+)".*?"\2|"""(?:[^\\]|\\.)*?"""'
+COMMENT = r"//[^\n]*|/\*.*?\*/"
+
+
+def thrown_messages(source):
+    """The messages of the runtime errors that Swift source text throws,
+    and the throw statements whose messages this function can't find."""
+    source = re.sub(rf"({RAW_STRING})|({STRING})|{COMMENT}",
+                    lambda match: "RAW_STRING" if match[1] else match[3] or "", source, flags=re.S)
+    # A function that only makes an error from its argument, such as `func error(_ message: String) -> JinjaError`.
+    helper = r"func (\w+)\(_ (\w+): String\) -> JinjaError \{ (?:JinjaError)?\.runtime\(\2\) \}"
+    names = "|".join([r"JinjaError\.runtime", *(match[1] for match in re.finditer(helper, source))])
+    source = re.sub(helper, "", source)
+    messages, unknown = set(), []
+    for match in re.finditer(rf"\bthrow\b\s*|(?<!case )(?:\bJinjaError)?\.runtime\(", source):
+        call = re.compile(rf"(?:{names})\(((?:{STRING}|[^()\"]|\([^()\"]*\))*)\)").match(source, match.end())
+        if not match[0].startswith("throw"):
+            # An error that isn't thrown where it is made, such as `let error = JinjaError.runtime("a")`.
+            if not re.search(r"\bthrow\s*\Z", source[:match.start()]):
+                unknown.append(source[match.start():match.end() + 60])
+        elif call and (strings := [string[0][1:-1] for string in re.finditer(STRING, call[1])]):
+            messages.update(strings)
+        elif not re.compile(r"JinjaError\.(lexer|parser)\(|ControlFlow\.|TemplateException\(|(En|De)codingError\.").match(source, match.end()):
+            unknown.append(source[match.start():match.end() + 60])
+    return messages, unknown
+
+
+class LabelTests(unittest.TestCase):
+    """Labels of recorded results."""
+
+    def test_a_result_without_standins_is_unlabeled(self):
+        for cls, jr in [("a", {"ok": True, "output": "(1, 2)"}), ("b", {"ok": True, "output": "2"}),
+                        ("c", {"ok": False, "error": "UndefinedError: 'a' is undefined"})]:
+            self.assertIsNone(known.label(jr, cls))
+
+    def test_a_template_that_hangs_both_engines_is_skipped(self):
+        hang = {"ok": False, "error": "TIMEOUT"}
+        self.assertEqual(oracle.classify(hang, hang), "skip")
+        self.assertEqual(oracle.classify({"ok": True, "output": ""}, hang), "timeout")
+
+    def test_crashes_and_timeouts(self):
+        for cls in ("crash", "timeout"):
+            self.assertEqual(known.label({"ok": True, "output": ""}, cls), cls)
+
+    def test_messages_in_swift_sources(self):
+        messages, unknown = thrown_messages(r'''
+            // throw JinjaError.runtime("a comment")
+            let url = "http://a.com"; throw JinjaError.runtime("a \(b(c)) \"d\"")
+            throw JinjaError.runtime(
+                x == f(0) ? "first" : "second \(x)"  // throw JinjaError.runtime("another comment")
+            )
+            func error(_ message: String) -> JinjaError { .runtime(message) }
+            guard x else { throw error("from a helper") }
+            /* throw JinjaError.runtime("a long comment") */
+            throw JinjaError.parser("not a runtime error")
+        ''')
+        self.assertEqual(messages, {r"a \(b(c)) \"d\"", "first", r"second \(x)", "from a helper"})
+        self.assertEqual(unknown, [])
+        for source in ["throw JinjaError.runtime(message)", "throw makeError()", "let error = JinjaError.runtime(\"a\")",
+                       "return .runtime(\"a\")", 'throw JinjaError.runtime(#"a"#)']:
+            self.assertEqual(len(thrown_messages(source)[1]), 1, source)
+
+
+@unittest.skipUnless(oracle.RENDER_BIN.exists(), "jinja-render is not built")
+class RenderedLabelTests(unittest.TestCase):
+    """Labels of templates, rendered with both engines."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.engines = fuzz.Oracle()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.engines.close()
+
+    def assertLabel(self, template, expected, context=None, mode="default"):
+        case = {"template": template, "context": context or {}, "mode": mode, "options": {}}
+        with self.subTest(template=template):
+            jr, sr, cls, label = self.engines.labeled(case)
+            self.assertEqual((cls, label), expected, (jr, sr))
+
+    def test_missing_types(self):
+        for template, label in [
+            ("{{ (1, 2) }}", "tuple"),
+            ("{{ (1,)|string|length }}", "tuple"),
+            ("{{ (1, 2) == [1, 2] }}", "tuple"),
+            ("{{ d|dictsort|unique|list }}", "tuple"),
+            ("{{ [{'k': 1}]|groupby('k') }}", "tuple"),
+            ("{{ range(3) }}", "range"),
+            ("{{ range(2) == [0, 1] }}", "range"),
+            ("{{ [range(0)]|unique|list }}", "range"),
+            ("{{ range(0)|string|count }}", "range"),
+            ("{{ d.values() }}", "view"),
+            ("{% if []|map('upper') %}a{% endif %}", "generator"),
+            ("{{ ([1, 2]|batch(1))[0] }}", "generator"),
+            ("{{ '<'|e + '<' }}", "markup"),
+            ("{{ '<'|e|e }}", "markup"),
+            ("{{ ['a'|e] }}", "markup"),
+            ("{{ 'a'|e is escaped }}", "markup"),
+            ("{{ range }}", "callable"),
+            ("{{ (namespace ~ 'x')|length }}", "callable"),
+            ("{% for x in [1] %}{{ loop }}{% endfor %}", "loop"),
+            ("{% for g in [{'a': 1}]|groupby('a') %}{{ g[:1] }}{% endfor %}", "tuple"),
+            ("{% for k, v in [{'a': 1}]|groupby('a') %}{{ (k, v) }}{% endfor %}", "tuple"),
+            ("{{ ([{'a': 1}]|groupby('a'))[0][1][0] }}{{ () }}", "tuple"),
+            ("{{ x is sameas y }}", "identity"),
+            ("{% if (d|items)[0] %}{{ 1|list }}{% endif %}", "generator+filter-value"),
+            ("{{ (1, range(2)) }}", "tuple+range"),
+        ]:
+            self.assertLabel(template, ("a", label), {"d": {"a": 1}, "x": [], "y": []})
+
+    def test_dictionary_keys(self):
+        for template, label in [
+            ("{{ {missing: 1, 'a': 2} }}", "key-undefined"),
+            ("{{ {none: 1}[none] }}", "key-none"),
+            ("{{ {none: 1}|length }}", "key-none"),
+            ("{{ {1.5: 1, 'a': 2}|list }}", "key-fraction"),
+            ("{{ {x: 1}|length }}", "key-fraction"),
+            ("{% macro m() %}{% endmacro %}{{ {m: 1}|length }}", "key-function"),
+            ("{{ {range: 1}|length }}", "key-function"),
+            ("{{ {namespace(): 1}|length }}", "key-function"),
+            ("{{ {1.0: 1, true: 2} }}", "key-number"),
+            ("{{ {none: 1, 1.5: 2, missing: 3} }}", "key-undefined+key-none+key-fraction"),
+            ("{{ {none: (1, 2)} }}{{ (1, 2) }}", "tuple+key-none"),
+        ]:
+            self.assertLabel(template, ("a", label), {"x": 1e300})
+        for template, label in [
+            ("{{ {(1, 2): 1}|length }}", "key-tuple"),
+            ("{{ {range(2): 1}|length }}", "key-tuple"),
+            ("{% for x in [1] %}{{ {loop: 1}|length }}{% endfor %}", "key-object"),
+        ]:
+            self.assertLabel(template, ("b", label))
+        # Both engines refuse a list and a dictionary.
+        self.assertLabel("{{ {[1]: 1} }}", ("d", None))
+        self.assertLabel("{{ {{}: 1} }}", ("d", None))
+        self.assertLabel("{% if ''.tool_calls[''] in none %}{% endif %}", ("d", None))
+        self.assertLabel("{{ {none: 1, 1.5: 2}['a'] }}{{ {'a': 1, 2: 3} }}", ("match", None))
+
+    def test_dictionary_in_the_form_of_a_group(self):
+        for template in ["{% set a, b = {'grouper': 1, 'list': 2} %}{{ a }}", "{{ {'grouper': 1, 'list': 2}|list }}"]:
+            self.assertLabel(template, ("a", "group"))
+        self.assertLabel("{{ {'list': 1, 'grouper': 2}|list }}", ("match", None))
+
+    def test_numbers(self):
+        for test in ["is sameas y", "in [y]"]:
+            self.assertLabel("{% set x = s|float %}{% set y = s|float %}{{ x " + test + " }}", ("a", "nan"), {"s": "nan"})
+        self.assertLabel("{{ (-8) ** 0.5 }}", ("a", "complex"))
+
+    def test_failure_from_a_missing_type(self):
+        # A generator is true in Jinja2 even if it has no items.
+        self.assertLabel("{% if not []|map('upper') %}{{ x|int }}{% endif %}", ("b", "generator+bigint"), {"x": 1e22})
+
+    def test_lenient_templates(self):
+        for template, label in [
+            ("{{ missing.a.b }}", "undefined"),
+            ("{{ [].a|int(3) }}", "undefined"),
+            ("{{ 'a' + 1 }}", "str-add"),
+            ("{{ [1] + 'a' + 1 }}{{ 'a' ~ 1 + 1 }}", "str-add"),
+            ("{{ 1 in 'a1' }}", "in"),
+            ("{{ [1] in {} }}", "in"),
+            ("{{ 1 in 'a' == false }}", "in"),
+            ("{{ 1|items|list }}", "items"),
+            ("{% set x = 5 %}{% set x.a = 1 %}{{ x }}", "ns-attr"),
+            ("{% set missing.a = 1 %}{{ missing }}", "ns-attr"),
+            ("{% if false %}{% break %}{% endif %}", "loopctl-outside"),
+            ("{% if 1 if 2 %}{% endif %}", "condexpr-in-tag"),
+            ("{{ missing|int }}", "undefined"),
+            ("{{ missing|xmlattr }}", "filter-value"),
+            ("{{ 1 is gt 'a' }}", "test"),
+            ("{{ [] is even }}", "test"),
+            ("{{ missing is lt 1 }}", "test"),
+            ("{{ (1 if false)|int }}", "undefined"),
+            ("{{ 'a%C' is odd }}", "test"),
+            ("{{ [{}]|unique|list }}", "unique"),
+            ("{{ 1|list }}", "filter-value"),
+            ("{{ 1|xmlattr }}", "filter-value"),
+            ("{{ ''|dictsort }}{{ 1|indent }}{{ [1]|wordwrap(5) }}{{ 1|unique }}{{ none|sum }}{{ none|max }}", "filter-value"),
+            ("{{ missing|round(1) }}{{ 'a'|round(1, 'ceil') }}{{ 1|select('odd') }}{{ 1|map('upper') }}", "filter-value"),
+            ("{{ 'a\nb'|indent(1.5) }}{{ 'a b'|wordwrap('x') }}", "filter-argument"),
+            ("{{ 1.5|round('ceil') }}", "round"),
+            ("{{ missing|attr('role') }}", "undefined"),
+            ("{{ 1 is sameas(1, other=0) }}", "test-keywords"),
+            ("{{ range(3)|tojson('') }}", "range"),
+            ("{% for x in [1] %}{{ x }}{% else %}{% break %}{% endfor %}", "loopctl-outside"),
+            ("{% if 1 if 0 else 1 %}a{% elif 1 if 1 %}b{% endif %}", "condexpr-in-tag"),
+            ("{% macro m() %}{% endmacro %}{% call m() %}{% endcall %}", "unused-caller"),
+            ("{% macro m() %}{% break %}{% endmacro %}{% for x in [1, 2] %}{{ x }}{{ m() }}{% endfor %}", "loopctl-outside"),
+            ("{% macro m() %}{% continue %}{% endmacro %}{% for x in [1, 2] %}{{ x }}{{ m() }}a{% endfor %}", "loopctl-outside"),
+        ]:
+            self.assertLabel(template, ("c", label))
+
+    def test_constant_folding(self):
+        for template, label in [
+            ("{% set x = 'inf'|float %}{{ x }}", "folding"),
+            ("{% if 'nan'|float %}{% endif %}", "folding"),
+            ("{% set x = 'inf'|float|round('') %}{{ x }}", "folding+round"),
+            ("{% set x = 'nan'|float|round('') %}{{ x }}{{ missing.a.b }}", "folding+undefined+round"),
+        ]:
+            self.assertLabel(template, ("c", label))
+        for template in ["{{ 5[1:] is undefined }}", "{{ none[1:] }}", "{{ {'a': 1}[1:] }}", "{{ [1, 2]['a':] }}"]:
+            self.assertLabel(template, ("b", "folding"))
+        # The variable isn't a constant, so both engines refuse the slice.
+        self.assertLabel("{{ x[1:] }}", ("d", None), {"x": 5})
+        # The variable isn't a constant, so the filter raises the error.
+        self.assertLabel("{{ x|round('') }}", ("c", "round"), {"x": 1.5})
+
+    def test_large_integers(self):
+        self.assertLabel("{{ x|int }}", ("b", "bigint"), {"x": 1e22})
+        for template in ["{{ x + 1 }}", "{{ x * 2 }}", "{{ 2 ** 70 }}", "{{ [x, 1]|sum }}", "{{ 9223372036854775808 }}",
+                         "{{ '99999999999999999999'|int(3) }}"]:
+            self.assertLabel(template, ("b", "bigint"), {"x": 9223372036854775807})
+        self.assertLabel("{{ x|filesizeformat }}", ("b", "bigint"), {"x": -1e22})
+        self.assertLabel("{{ x }}{{ x|abs }}", ("a", "bigint"), {"x": 99999999999999999999})
+
+    def test_errors_with_the_same_cause(self):
+        for template in [
+            "{% if (d|items)[0] %}{{ missing|tojson }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 'a'|truncate(0) }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1() }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1|first }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1|length }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 'a'|sum }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1 - missing }}{% endif %}",
+            "{% if (d|items)[0] %}{{ [missing] < [1] }}{% endif %}",
+            "{% if (d|items)[0] %}{{ missing[1:] }}{% endif %}",
+            "{% if (d|items)[0] %}{{ [d]|map(attribute='b.c')|list }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1 is eq(1, 2) }}{% endif %}",
+            "{% if (d|items)[0] %}{{ '%d'|format('a') }}{% endif %}",
+            "{% if (d|items)[0] %}{{ [1]|slice(0)|list }}{% endif %}",
+        ]:
+            self.assertLabel(template, ("b", "generator"), {"d": {"a": 1}})
+        for mode in ("default", "transformers"):
+            self.assertLabel("{% if ''|items %}{% elif ''[0]() %}{% endif %}", ("b", "undefined+items"), mode=mode)
+
+    def test_every_error_of_swift_jinja(self):
+        messages = []
+        groups = [tuple(oracle.STANDIN_TYPES), tuple(oracle.STANDIN_TYPES + oracle.STANDIN_LENIENCIES)]
+        for mode, templates in (("default", errors.TEMPLATES), ("transformers", errors.TRANSFORMERS_TEMPLATES)):
+            for template in templates.strip().split("\n"):
+                case = {"template": template, "context": errors.CONTEXT, "mode": mode, "options": {}}
+                with self.subTest(template=template):
+                    swift = self.engines.s.render(case)
+                    self.assertFalse(swift["ok"], swift)
+                    messages.append(errors.unescaped(swift["error"]))
+                    results = [self.engines.j.render({**case, "standins": names}) for names in groups]
+                    self.assertTrue(any(errors.same_cause(jinja.get("error", ""), swift["error"]) for jinja in results),
+                                    (results, swift))
+        # Each message in the Swift sources, whose interpolations can be any text.
+        found = set()
+        for path in (oracle.ROOT / "Sources" / "Jinja").glob("*.swift"):
+            thrown, unknown = thrown_messages(path.read_text())
+            self.assertEqual(unknown, [], f"thrown_messages in test_known.py can't read the errors in {path.name}")
+            found |= thrown
+        self.assertGreater(len(found), 100)
+        for message in found - errors.WITHOUT_TEMPLATE:
+            pattern = ".*".join(re.escape(errors.unescaped(part)) for part in re.split(INTERPOLATION, message))
+            self.assertTrue(any(re.search(pattern, text, re.S) for text in messages),
+                            f"No template in errors.py gives the error {message!r}. "
+                            "Add a template to TEMPLATES, and a pair to SAME_ERRORS if Jinja2's message is different. "
+                            "If no template can give the error, or Jinja2 renders the template, "
+                            "add the message to WITHOUT_TEMPLATE.")
+
+    def test_different_errors_have_different_causes(self):
+        for jinja, swift in [
+            ("TypeError: 'int' object is not iterable", "Cannot call non-function value"),
+            ("TypeError: str.lower() takes no arguments (1 given)", "Cannot call non-function value"),
+            ("TypeError: unsupported operand type(s) for +: 'int' and 'str'", "Integer overflow in 1 + 1"),
+            ("TypeError: unsupported operand type(s) for /: 'int' and 'str'", "Division by zero"),
+            ("UndefinedError: 'a' is undefined", "Cannot add values of different types (1 and 2)"),
+            ("ZeroDivisionError: division by zero", "Integer overflow in 1 + 1"),
+            ("KeyError: 'a'", ""),
+            ("KeyError: slice(None, None, None)", "format is missing the key 'a'"),
+            ("TypeError: '<' not supported between instances of 'dict' and 'dict'", "json.dumps cannot sort mixed key types"),
+            ("TypeError: '<' not supported between instances of 'int' and 'NoneType'", "json.dumps cannot sort mixed key types"),
+        ]:
+            self.assertFalse(errors.same_cause(jinja, f'JinjaError: runtime("{swift}")'), (jinja, swift))
+        self.assertTrue(errors.same_cause("TemplateError: a", 'TemplateException: TemplateException(message: Optional("a"))'))
+        self.assertFalse(errors.same_cause("TemplateError: b", 'TemplateException: TemplateException(message: Optional("a"))'))
+
+    def test_a_value_that_both_engines_refuse(self):
+        # A stand-in must not accept more than swift-jinja does.
+        for template in ["{{ missing.a[1:] }}", "{{ [d]|map(attribute='b.c')|list }}", "{{ [d]|sort(attribute='b.c') }}",
+                         "{{ [1] ~ 0 + 1 }}"]:
+            jr = self.engines.j.render({"template": template, "context": {"d": {"a": 1}},
+                                        "standins": ["undefined", "str-add"]})
+            self.assertFalse(jr["ok"], (template, jr))
+
+    def test_the_limit_of_a_repeated_value(self):
+        self.assertLabel("{{ ([1] * 9999999)|length }}", ("b", "limit"))
+        self.assertLabel("{{ ('a' * 300000000)|length }}", ("b", "limit"))
+
+    def test_fractions(self):
+        context = {"s": "http://a.com"}
+        self.assertLabel("{{ s|urlize(50.5) }}", ("b", "fraction"), context)
+        self.assertLabel("{{ s|truncate(end=1.5) }}", ("c", "filter-argument"), context)
+        self.assertLabel("{{ s|urlize(rel=1.5) }}", ("c", "filter-argument"), context)
+        # Both engines refuse to cut a string at a fraction.
+        self.assertLabel("{{ s|truncate(5.5) }}{{ s|urlize(5.5) }}", ("d", None), context)
+
+    def test_a_label_does_not_depend_on_an_earlier_case(self):
+        case = {"template": "{{ s|random }}{{ missing|xmlattr }}", "context": {"s": "a" * 9}, "mode": "default", "options": {}}
+        self.assertEqual([self.engines.labeled(case)[3] for _ in range(3)], ["filter-value"] * 3)
+        case = {**case, "template": "{{ s|random }}", "context": {"s": [*range(1000)]}}
+        self.assertEqual(len({self.engines.j.render(case)["output"] for _ in range(5)}), 1)
+
+    def test_a_search_that_stops_has_its_own_category(self):
+        case = {"template": "{{ (1,) }}", "context": {}, "mode": "default", "options": {}}
+        with unittest.mock.patch.object(fuzz, "SEARCH_RENDERS", 3):
+            self.assertEqual(self.engines.labeled(case)[3], known.UNFINISHED)
+        # A search without an answer ends before the limit.
+        jr = self.engines.j.render(case)
+        wrong = {"ok": True, "output": "wrong"}
+        self.assertIsNone(self.engines.with_label(case, jr, wrong, "a")[3])
+
+    def test_some_stand_ins_explain_a_case_that_all_of_them_do_not(self):
+        for template, label in [
+            ("{{ (1,) }}{{ [1] is sameas [true] }}", "tuple"),
+            ("{{ (1,) is sameas [1] }}", "tuple+identity"),
+            ("{{ [1, [2]] is sameas [1, [2]] }}", "identity"),
+        ]:
+            self.assertLabel(template, ("a", label))
+        for template in ["{{ [1] is sameas [true] }}", "{{ {'a': 1} is sameas {'a': 1.0} }}"]:
+            self.assertLabel(template, ("match", None))
+
+    def assertFault(self, template, wrong, right=None, context=None):
+        """Check that a wrong result of swift-jinja has no label, and that the right one has the label `right`.
+
+        A string is an output, and an exception holds the message of an error.
+        """
         case = {"template": template, "context": context or {}, "mode": "default", "options": {}}
-        return known.label(case, {"ok": True, "output": jinja},
-                           {"ok": True, "output": swift} if cls == "a"
-                           else {"ok": False, "error": swift}, cls)
+        with self.subTest(template=template):
+            jr = self.engines.j.render(case)
+            sr = ({"ok": True, "output": wrong} if isinstance(wrong, str)
+                  else {"ok": False, "error": f'JinjaError: runtime("{wrong}")'})
+            cls = oracle.classify(jr, sr)
+            self.assertIn(cls, ("a", "b", "c"))
+            self.assertIsNone(self.engines.with_label(case, jr, sr, cls)[3])
+            self.assertEqual(self.engines.labeled(case)[3], right)
 
-    def matches(self, key, template, jinja, swift, context=None):
-        """Whether one rule matches a class "a" case, whichever rule comes first."""
-        case = {"template": template, "context": context or {}, "mode": "default", "options": {}}
-        rule = next(fn for k, _desc, _origin, fn in known.RULES if k == key)
-        return rule(case, {"ok": True, "output": jinja}, {"ok": True, "output": swift}, "a")
-
-    def test_dictionary_list_regression_is_unlabeled(self):
-        self.assertIsNone(self.label("{{ {'a': 10}|list }}", "['a']", "[10]"))
-        self.assertIsNone(self.label("{{ {'a': 10}|list }}", "['a']",
-                                    'JinjaError: runtime("Unrelated failure")', cls="b"))
-
-    def test_sort_of_equal_missing_values_is_unlabeled(self):
-        error = 'JinjaError: runtime("Cannot compare values of different types ( and )")'
-        self.assertIsNone(self.label("{{ {'a': 1, 'b': 2}|list|sort(attribute='k') }}",
-                                     "['a', 'b']", error, cls="b"))
-        self.assertIsNone(self.label("{{ [missing, missing]|sort }}",
-                                     "[Undefined, Undefined]", error, cls="b"))
-        self.assertIsNone(self.label("{{ [none, none]|sort }}", "[None, None]",
-                                     'JinjaError: runtime("Cannot compare values of different types (None and None)")',
-                                     cls="b"))
-
-    def test_other_fixed_differences_are_unlabeled(self):
-        self.assertIsNone(self.label("{{ true|int }}", "1", "0"))
-        self.assertIsNone(self.label("{{ true|float }}", "1.0", "0.0"))
-        self.assertIsNone(self.label("{{ (1 > 0) is number }}", "True", "False"))
-        self.assertIsNone(self.label("{{ 0 == false }}", "True", "False"))
-        self.assertIsNone(self.label("{{ 1|filesizeformat }}", "1 Byte", "1 Bytes"))
-        self.assertIsNone(self.label("{{ 1 < 2 == true }}", "False", "True"))
-        self.assertIsNone(self.label("{{ missing is sequence }}", "True", "False"))
-        self.assertIsNone(self.label("{{ 2 in ['a', 2] }}", "True",
-                                    'JinjaError: runtime("Cannot compare values of different types (a and 2)")', cls="b"))
-        self.assertIsNone(self.label("{{ 5|striptags }}", "5", ""))
-        self.assertIsNone(self.label("{{ 5|e }}", "5", ""))
-        self.assertIsNone(self.label("{{ [5]|e|length }}", "3", "0"))
-        self.assertIsNone(self.label("{{ 2.5|round }}", "2.0", "3.0"))
-        self.assertIsNone(self.label("{{ 3|round }}", "3", "3.0"))
-        self.assertFalse(self.matches("str-filter-coercion", "{{ [1]|truncate }}", "[1]", ""))
-
-    def test_flag_length_after_a_rule_trigger_is_unlabeled(self):
-        # Only the flag's length differs: Jinja2 counts two code points, swift-jinja one character.
-        # Each prefix looks like the cause of another rule, but the outputs show that it isn't.
-        for prefix, jinja, swift in [
-            ("range ", "range ", "range "),
-            ("<LoopContext 1/1>", "<LoopContext 1/1>", "<LoopContext 1/1>"),
-            ("{% if 1 == range(2) %}A{% endif %}", "", ""),
-            ("{{ ('a'|e + 'b')|length }}", "2", "2"),
-            ("{% for i in [1] %}v{% endfor %}{% set v=1 %}", "v", "v"),
+    def test_a_wrong_result_beside_a_known_difference_is_unlabeled(self):
+        error = RuntimeError
+        for template, wrong, right in [
+            # A wrong output before the error that Jinja2 raises.
+            ("{{ 1 / 2 }}{{ missing|xmlattr }}", "0.0", "filter-value"),
+            ("{{ 1 / 2 }}{{ 1|list }}", "0.0[]", "filter-value"),
+            ("{{ (1,) }}{{ 1 / 2 }}{{ 1|list }}", "[1]0.0[]", "tuple+filter-value"),
+            ("{% if (d|items)[0] %}{{ 1 / 2 }}{{ 1|list }}{% endif %}", "0.0[]", "generator+filter-value"),
+            # A wrong output after it.
+            ("{{ 1|list }}{{ 'cat'|upper }}", "[]CAT!", "filter-value"),
+            ("{{ 'cat'|upper }}{{ 1|list }}", "CAT![]", "filter-value"),
+            ("{{ missing|dictsort }}{{ 1 / 2 }}", "[]0.0", "filter-value"),
+            ("{% set missing.a = 1 %}{{ 1 / 2 }}", "0.0", "ns-attr"),
+            ("{% macro m() %}{{ 1 / 2 }}{% endmacro %}{% call m() %}{% endcall %}", "0.0", "unused-caller"),
+            ("{{ missing is odd }}{{ 1 / 2 }}", "False0.0", "test"),
+            # A wrong error, where Jinja2 also fails with a stand-in.
+            ("{{ 1 / 0.5 }}{{ 5[1:] }}", error("Division by zero"), "folding"),
+            ("{{ 1 + 1 }}", error("Integer overflow in 1 + 1"), None),
+            ("{{ 1 - 1 }}", error("Cannot subtract non-numeric values (1 and 1)"), None),
+            ("{% if (d|items)[0] %}{{ 1 - missing }}{% endif %}", error("Cannot subtract non-numeric values (1 and 2)"), "generator"),
+            ("{% if (d|items)[0] %}{{ 1|first }}{% endif %}", error("Cannot call non-function value"), "generator"),
+            ("{{ [1] * 2 }}", error("Repeating a value 2 times exceeds the limit"), None),
+            ("{{ {1: 2} }}", error("Object key can't be an array"), None),
+            ("{{ {(1, 2): 1}|length }}", error("Unknown filter: length"), "key-tuple"),
+            ("{{ 1 + 1 }}{{ 9223372036854775807 + 1 }}", error("Unexpected value"), "bigint"),
+            # A wrong output that a stand-in must not give.
+            ("{{ [1] is sameas [true] }}", "True", None),
+            ("{{ 1 is sameas(1, false) }}", "True", None),
+            ("{{ 1 is sameas(true, false) }}", "False", None),
+            ("{{ {'a': 1} is sameas {'a': true} }}", "True", None),
+            ("{{ (1, 2) }}{{ 1 / 2 }}", "[1, 2]0.0", "tuple"),
+            ("{{ missing.a }}{{ 1 / 2 }}", "0.0", "undefined"),
+            ("{% if 1 if 0 %}a{% endif %}{{ 1 / 2 }}", "0.0", "condexpr-in-tag"),
+            ("{% if false %}{% break %}{% endif %}{{ 1 / 2 }}", "0.0", "loopctl-outside"),
+            ("{{ 1 is sameas(1, other=0) }}", "False", "test-keywords"),
         ]:
-            template = prefix + "{{ '\U0001F1FA\U0001F1F8'|length }}"
-            with self.subTest(template=template):
-                self.assertIsNone(self.label(template, jinja + "2", swift + "1", {"v": 0}))
+            self.assertFault(template, wrong, right, {"d": {"a": 1}})
 
-    def test_loop_body_assignment_scope_is_fixed(self):
-        self.assertIsNone(self.label("{% for i in [1, 2] %}{% set x = x ~ i %}{{ x }}{% endfor %}",
-                                     "a1a2", "a1a12", {"x": "a"}))
-        self.assertIsNone(self.label("{% for m5 in messages %}{{ f1 }}{% set f1 = 1 %}{% endfor %}",
-                                     "", "1", {"messages": [{}, {}]}))
-
-    def test_undefined_membership_operator_is_fixed(self):
-        error = 'JinjaError: runtime("Cannot compare values of different types (1 and )")'
-        self.assertIsNone(self.label("{{ missing in [1] }}", "False", error, cls="b"))
-        self.assertEqual(self.label("{{ missing is in([1]) }}", "False", error, cls="b"),
-                         "in-undefined")
-
-    def test_namespace_regressions_are_unlabeled(self):
-        for expression, jinja, swift in [
-            ("n is sequence", "False", "True"),
-            ("n is mapping", "False", "True"),
-            ("n is iterable", "False", "True"),
-            ("n is not iterable", "True", "False"),
-            ("n.items is callable", "False", "True"),
-            ("n.items is not callable", "True", "False"),
-            ("n.items", "[]", "[Function]"),
-        ]:
-            expression = expression.replace("n.", "namespace(items=[]).").replace("n is", "namespace(items=[]) is")
-            template = "{{ " + expression + " }}"
-            with self.subTest(expression=expression):
-                self.assertIsNone(self.label(template, jinja, swift))
-
-    def test_undefined_iterability_is_fixed(self):
-        self.assertIsNone(self.label("{{ missing is iterable }}", "True", "False"))
-        self.assertIsNone(self.label("{{ missing is not iterable }}", "False", "True"))
-        self.assertIsNone(self.label("{{ d.missing is iterable }}", "True", "False"))
-        self.assertIsNone(self.label("{{ missing is callable }}", "False", "True"))
-
-    def test_generator_subscripts_are_labeled(self):
-        self.assertEqual(self.label("{{ (l1|slice(1))[0] }}", "", "[]", {"l1": []}),
-                         "iterator-subscript")
-        self.assertEqual(self.label("{{ (l1|batch(1))[0] }}", "", "[1]", {"l1": [1, 2]}),
-                         "iterator-subscript")
-        self.assertEqual(self.label("{{ (d|items)[0] }}", "", "('a', 1)", {"d": {"a": 1}}),
-                         "iterator-subscript")
-        error = 'JinjaError: runtime("Cannot call non-function value")'
+    def test_fixed_differences_agree(self):
         for template in [
-            "a b{% if ({\"Alpha\": tools}|items)[0] %}{% set ns1 = namespace(items=[][0].keys()|list) -%}{%- endif %} \n",
-            "{% if false %}{% elif not (d1|items)[1] %}{% else %}{{ m2(1, 2) }}{%- endif %}",
-            "{%- if (l1|slice(2))[0] %}{{ [][0].keys() }}{% endif %}",
+            "{{ {'a': 1, 'b': 2} == {'b': 2, 'a': 1} }}",
+            "{% for i in [1] if x %}{{ i }}{% endfor %}{% set x = 1 %}",
+            "{{ '{:>5}|{:.2f}'.format(1, 2.5) }}{{ '%05d'|format(3) }}",
+            "{{ 'it is'|title }}{{ 'a-b c'|wordcount }}{{ 'ab'|sort }}{{ {'a': 1}|pprint }}",
+            "{{ namespace(b=1, a=2) }}{{ dict(b=1, a=2) }}",
+            "{%+ if true +%}\n a{% endif %}\r\n",
+            "{{ x|round(1, 'ceil') }}{{ 2.5|round(none) }}{{ '3'|filesizeformat }}{{ '%s' % x }}",
         ]:
-            with self.subTest(template=template):
-                self.assertEqual(self.label(template, "", error, cls="b"), "iterator-subscript")
-
-    def test_other_slice_and_batch_differences_are_unlabeled(self):
-        self.assertIsNone(self.label("{{ [1, 2, 3]|slice(2)|list }}", "[[1, 2], [3]]", "[[1, 2, 3]]"))
-        self.assertIsNone(self.label("{{ [1, 2, 3]|batch(2)|list }}", "[[1, 2], [3]]", "[[1], [2], [3]]"))
-        self.assertIsNone(self.label("{{ (l1|slice(1)|list)[0] }}", "[]", "", {"l1": []}))
-        error = 'JinjaError: runtime("Cannot call non-function value")'
-        self.assertIsNone(self.label("{{ (l1|slice(1))[0] }}{{ [][0].keys() }}", "", error, cls="b"))
-
-    def test_plus_on_markup_is_labeled(self):
-        for template, jinja, swift in [
-            ('{{ ((eos_token ~ "x").lower() + bos_token|escape) }}',
-             "&lt;/s&gt;x&lt;|begin_of_text|&gt;", "</s>x&lt;|begin_of_text|&gt;"),
-            ('{{ "a<" + "b"|escape }}', "a&lt;b", "a<b"),
-            ('{{ "b"|escape + "a<" }}', "ba&lt;", "ba<"),
-            ('{{ ("b"|e).lower() + "<" }}', "b&lt;", "b<"),
-            ('{% set y = "b"|e %}{{ "<" + y }}', "&lt;b", "<b"),
-            ('{{ "<"|safe + "<" }}', "<&lt;", "<<"),
-            ('{{ "&lt;"|safe + "&lt;" }}', "&lt;&amp;lt;", "&lt;&lt;"),
-            ("{{ ('<'|e + '</s>').title() }}", "&Lt;&Lt;/S&Gt;", "&Lt;</S>"),
-            ("{% for c in (''|tojson + '<') %}{{ c }},{% endfor %}", '",",&,l,t,;,', '",",<,'),
-            ("{% for c in tools|tojson + s.rstrip('ab') %}a{% endfor %}", "aaaaa", "aaa"),
-            ("{{ ('<'|e + '<')|length }}", "8", "5"),
-            ("{{ ('<' + y|e)[2] }}", "t", ""),
-        ]:
-            with self.subTest(template=template):
-                self.assertTrue(self.matches("markup-concat", template, jinja, swift))
-
-    def test_escaped_markup_is_labeled(self):
-        for template, jinja, swift in [
-            ("{{ ''|tojson|e }}", '""', "&#34;&#34;"),
-            ("{{ l1|tojson(indent=2)|escape }}", '["a"]', "[&#34;a&#34;]"),
-            ("{{ (s1|tojson)[:2]|e }}", '"a', "&#34;a"),
-            ("{{ '<'|e|e }}", "&lt;", "&amp;lt;"),
-            ("{{ '<'|forceescape|e }}", "&lt;", "&amp;lt;"),
-            ("{{ '<' | e | e }}", "&lt;", "&amp;lt;"),
-            ("{{ ('<'|e).strip()|e }}", "&lt;", "&amp;lt;"),
-            ("{{ ('<'|e|upper).split(x)[0]|e }}", "&LT;", "&amp;LT;"),
-            ("{% set y = x ~ ('<'|e)|e %}{{ y }}", "&lt;", "&amp;lt;"),
-        ]:
-            with self.subTest(template=template):
-                self.assertEqual(self.label(template, jinja, swift), "markup-escape")
-
-    def test_other_escaping_differences_are_unlabeled(self):
-        for template, jinja, swift in [
-            ("{{ ''|tojson }}", '""', "&#34;&#34;"),
-            ("{{ ''|tojson|forceescape }}", '""', "&#34;&#34;"),
-            ("{{ 1|tojson }}{{ '\"'|e }}", '1"', "1&#34;"),
-            ("{{ '|tojson' }}{{ '\"'|e }}", '|tojson"', "|tojson&#34;"),
-            ("{{ ''|tojson|e }}", '""', "&#34;a&#34;"),
-            ("{{ '<'|e|e }}", "&amp;lt;", "&lt;"),
-            # The outer escape takes a string that isn't the first filter's result.
-            ("{{ ('<' if '\U0001F1FA\U0001F1F8'|e|length == 2 else '&lt;')|e }}", "&lt;", "&amp;lt;"),
-            ("{{ l1['\U0001F1FA\U0001F1F8'|e|length]|e }}", "&lt;", "&amp;lt;"),
-            ("{{ f('a'|e)|e }}", "&lt;", "&amp;lt;"),
-            ("{{ (x ~ 'a'|e)|e }}", "&lt;", "&amp;lt;"),
-            ("{{ ('a'|e|length)|e ~ y }}", "1&lt;", "1&amp;lt;"),
-            ("{{ 'a'|e ~ y|e }}", "a&lt;", "a&amp;lt;"),
-            ("{{ 'a'|e|striptags|e }}", "&lt;", "&amp;lt;"),
-        ]:
-            with self.subTest(template=template):
-                self.assertIsNone(self.label(template, jinja, swift))
-        case = {"template": "{{ ''|tojson|e }}", "context": {}, "mode": "transformers", "options": {}}
-        self.assertIsNone(known.label(case, {"ok": True, "output": '""'},
-                                      {"ok": True, "output": "&#34;&#34;"}, "a"))
-
-    def test_tojson_sum_in_transformers_mode_is_unlabeled(self):
-        case = {"template": "{% for c in (''|tojson + '<') %}{{ c }},{% endfor %}",
-                "context": {}, "mode": "transformers", "options": {}}
-        self.assertIsNone(known.label(case, {"ok": True, "output": '",",&,l,t,;,'},
-                                      {"ok": True, "output": '",",<,'}, "a"))
-
-    def test_other_escape_differences_are_unlabeled(self):
-        for template, jinja, swift in [
-            ("{{ s|escape }}|{{ t }}", "&lt;|&lt;", "&lt;|<"),
-            ("a + b {{ s|escape }}|{{ t }}", "a + b &lt;|&lt;", "a + b &lt;|<"),
-            ('{{ "<"|e + "a" }}', "&lt;a", "&lt;b"),
-            ('{{ "<" + "b" }}|{{ s }}', "<b|&lt;", "<b|<"),
-            ("{{ ('<'|e).title() }}", "&Lt;", "&LT;"),
-            ("{{ ('a'|e + 'b')|length }}{{ x }}", "2a", "2b"),
-            ("{{ ('b' + 'a'|e)|length }}{{ x }}", "2a", "2b"),
-            ("(a|e + '<')|length {{ x }}", "(a|e + '<')|length a", "(a|e + '<')|length b"),
-            ("{% for c in s|e %}{{ c }}{% endfor %}{{ a + b }}", "xx", "x"),
-            ("{{ (s|e)|length }}{{ a + b }}", "4", "1"),
-        ]:
-            with self.subTest(template=template):
-                self.assertFalse(self.matches("markup-concat", template, jinja, swift))
-                self.assertIsNone(self.label(template, jinja, swift))
-
-    def test_counted_tuple_strings_are_labeled(self):
-        context = {"s1": "True", "n2": 10}
-        self.assertEqual(self.label("{{ (s1 ~ (n2,))|count }}", "9", "8", context), "tuple-repr")
-        self.assertEqual(self.label("{{ ((1,)|string ~ (2,)|string)|length }}", "8", "6"), "tuple-repr")
-
-    def test_range_values_are_labeled(self):
-        for template, jinja, swift in [
-            ("{{ range(-2)|string|upper }}x", "RANGE(0, -2)x", "[]x"),
-            ("{{ range(3)|string|title }}", "Range(0, 3)", "[0, 1, 2]"),
-            ("{% set l1 = d1|dictsort|sort %}{{ l1 != range(-2) }}", "True", "False"),
-            ("{{ range(2) == [0, 1] }}", "False", "True"),
-            ("{{ [0, 1] != range(2) }}", "True", "False"),
-        ]:
-            with self.subTest(template=template):
-                self.assertEqual(self.label(template, jinja, swift, {"d1": {}}), "tuple-repr")
-
-    def test_range_string_lengths_are_labeled(self):
-        for template, jinja, swift in [
-            ("{% for ch1 in '{}'.format(range(0)) %}{{ 1 }}{% endfor %}", "1" * 11, "11"),
-            ("{{ range(0)|string|count }}", "11", "2"),
-            ("{{ (range(2) ~ '')|length }}", "11", "6"),
-            ("{% for c in range(1, 3)|string %}ab{% endfor %}", "ab" * 11, "ab" * 6),
-        ]:
-            with self.subTest(template=template):
-                self.assertEqual(self.label(template, jinja, swift), "tuple-repr")
-
-    def test_other_range_string_length_differences_are_unlabeled(self):
-        for template, jinja, swift in [
-            ("{{ range(0)|string|count }}", "11", "3"),
-            ("{{ range(0)|count }}{{ x|string }}", "11", "2"),
-            ("{% for c in range(0)|string %}1{% endfor %}", "1" * 11, "1"),
-            ("{% for c in range(0)|string %}1{% endfor %}x", "1" * 11 + "x", "11y"),
-            ("{{ range(0, 3, 0)|string|count }}", "11", "2"),
-        ]:
-            with self.subTest(template=template):
-                self.assertIsNone(self.label(template, jinja, swift))
-
-    def test_other_range_differences_are_unlabeled(self):
-        for template, jinja, swift in [
-            ("{{ range(3)|join }}", "012", "01"),
-            ("{{ x == y }}{{ range(2)|list }}", "True[0, 1]", "False[0, 1]"),
-            ("{{ 'range(0, 3)'|upper }}", "RANGE(0, 3)", "x"),
-            ("{{ x.range(1) == 1 }}", "True", "False"),
-            ("{{ 1 == range(2) }}{{ x }}", "Falsea", "Falseb"),
-            ("{{ range(2) != 'a' }}{{ x }}", "Truea", "Trueb"),
-            ("x == range(2) {{ x }}", "x == range(2) a", "x == range(2) b"),
-        ]:
-            with self.subTest(template=template):
-                self.assertIsNone(self.label(template, jinja, swift))
-
-    def test_printed_loop_is_labeled(self):
-        self.assertEqual(self.label("{% for ch2 in 'a' %}{{ loop }}{% endfor %}", "<LoopContext 1/1>",
-                                    "{'index': 1, 'index0': 0, 'first': True}"), "loop-repr")
-        self.assertIsNone(self.label("{% for ch2 in 'ab' %}{{ loop.index }}{% endfor %}", "12", "11"))
-        self.assertIsNone(self.label("{% for ch2 in 'a' %}{{ loop }}{% endfor %}{{ x }}", "<LoopContext 1/1>a",
-                                     "{'index': 1, 'index0': 0, 'first': True}b"))
-
-    def test_case_changed_markup_repr_is_labeled(self):
-        for template, jinja, swift in [
-            ("{% filter lower %}{{ ['a']|map('tojson')|list }}{% endfilter %}",
-             "[markup('\"a\"')]", "['\"a\"']"),
-            ("{{ (['a']|map('tojson')|list)|upper }}", "[MARKUP('\"A\"')]", "['\"A\"']"),
-        ]:
-            with self.subTest(template=template):
-                self.assertEqual(self.label(template, jinja, swift), "markup-repr")
-
-    def test_other_case_changed_markup_differences_are_unlabeled(self):
-        for template, jinja, swift in [
-            ("{% filter lower %}{{ ['a']|map('tojson')|list }}{{ x }}{% endfilter %}",
-             "[markup('\"a\"')]a", "['\"a\"']b"),
-            ("{{ 'markup(\"a\")'|lower }}{{ x }}", "markup(\"a\")a", "markup(\"a\")b"),
-        ]:
-            with self.subTest(template=template):
-                self.assertIsNone(self.label(template, jinja, swift))
-
-    def test_other_counted_differences_are_unlabeled(self):
-        context = {"s1": "True", "n2": 10}
-        self.assertIsNone(self.label("{{ (s1 ~ (n2,))|count }}", "9", "7", context))
-        self.assertIsNone(self.label("{{ (s1 ~ (n2,))|count }}", "8", "9", context))
-        self.assertIsNone(self.label("{{ (s1 ~ (n2, 1))|count }}", "11", "10", context))
-        self.assertIsNone(self.label("{{ (s1 ~ n2)|count }}", "6", "5", context))
-        self.assertIsNone(self.label("{{ [(n2,)]|count }}", "2", "1", context))
-
-    def test_whitespace_split_is_fixed(self):
-        self.assertIsNone(self.label("{{ s.split() }}", "['a', 'b']", "['a\\u3000b']",
-                                     context={"s": "a\u3000b"}))
-        self.assertIsNone(self.label("{{ s.split()[1] }}", "b",
-                                     'JinjaError: runtime("Index out of range")',
-                                     context={"s": "a\nb"}, cls="b"))
-
-    def test_namespace_order_is_labeled(self):
-        self.assertEqual(self.label("{% set ns1 = namespace(n=n1, found=false) %}{{ ns1 }}{{ l1 }}",
-                                    "<Namespace {'n': 2, 'found': False}>[]",
-                                    "<Namespace {'found': False, 'n': 2}>[]", {"n1": 2, "l1": []}),
-                         "namespace-order")
-        self.assertEqual(self.label("{{ [namespace(b={'y': 1}, a=2)] }}",
-                                    "[<Namespace {'b': {'y': 1}, 'a': 2}>]",
-                                    "[<Namespace {'a': 2, 'b': {'y': 1}}>]"),
-                         "namespace-order")
-        self.assertEqual(self.label("{{ namespace(b='x, y', a=1) }}",
-                                    "<Namespace {'b': 'x, y', 'a': 1}>",
-                                    "<Namespace {'a': 1, 'b': 'x, y'}>"),
-                         "namespace-order")
-
-    def test_other_namespace_differences_are_unlabeled(self):
-        for template, jinja, swift in [
-            ("{{ namespace(b=2, a=3) }}", "<Namespace {'b': 2, 'a': 3}>", "<Namespace {'a': 3, 'b': 1}>"),
-            ("{{ namespace({'z': 1}, a=3) }}", "<Namespace {'z': 1, 'a': 3}>", "<Namespace {'a': 3}>"),
-            ("{{ namespace(a=1) }}{{ x }}", "<Namespace {'a': 1}>ab", "<Namespace {'a': 1}>ba"),
-            ("{{ namespace(a='\U0001F1FA\U0001F1F8'|reverse) }}",
-             "<Namespace {'a': '\U0001F1F8\U0001F1FA'}>", "<Namespace {'a': '\U0001F1FA\U0001F1F8'}>"),
-            ("{{ namespace(b=1, a=2) }}", "<Namespace {'b': 1, 'a': 2}>", "<Namespace {'a': 1, 'b': 2}>"),
-        ]:
-            with self.subTest(template=template):
-                self.assertIsNone(self.label(template, jinja, swift))
-
-    def test_global_function_strings_are_labeled(self):
-        for template, jinja, swift in [
-            ("{% set v3 = range %}{{ v3|string|count }}", "36", "10"),
-            ("{% set blk2 %}{{ range }}{% endset %}{{ blk2.lstrip().replace('', 'a') }}",
-             "a<afauanacataiaoana asaaafaea_araaanagaea aaata a0axa1a0a3a8abaca5a4a0a>a",
-             "a[aFauanacataiaoana]a"),
-            ("{{ (namespace ~ 'x')|length }}", "39", "11"),
-        ]:
-            with self.subTest(template=template):
-                self.assertEqual(self.label(template, jinja, swift), "callable-str")
-
-    def test_called_global_functions_are_unlabeled(self):
-        for template, jinja, swift in [
-            ("{{ range(3)|list }}", "[0, 1, 2]", "[0, 1]"),
-            ("{{ namespace(a=1).a }}", "1", "2"),
-            ("{{ 'range'|length }}{{ x.range }}", "5a", "5b"),
-            ("{% for range in [1] %}{{ range }}{% endfor %}", "1", "2"),
-            ("{% macro m(dict) %}{{ dict }}{% endmacro %}{{ m(1) }}", "1", "2"),
-            ("range {{ x }}", "range a", "range b"),
-            ("{{ 'namespace' }}{{ x }}", "namespacea", "namespaceb"),
-        ]:
-            with self.subTest(template=template):
-                self.assertIsNone(self.label(template, jinja, swift))
-
-    def test_name_set_after_a_block_that_reads_it_is_labeled(self):
-        context = {"f1": 0.5}
-        self.assertEqual(self.label("{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f1 = '' %}",
-                                    "", "0.5", context), "late-set-scope")
-        self.assertEqual(self.label("{% macro m() %}{{ f1 }}{% endmacro %}{{ m() }}{% set f1 = 1 %}",
-                                    "", "0.5", context), "late-set-scope")
-        for template in [
-            "{% filter lower %}{{ f1 }}{% endfilter %}{% set f1 = '' %}",
-            "{% generation %}{{ f1 }}{% endgeneration %}{% set f1 = '' %}",
-            "{% call m() %}{{ f1 }}{% endcall %}{% set f1 = '' %}",
-            "{% set b %}{{ f1 }}{% endset %}{{ b }}{% set f1 = '' %}",
-        ]:
-            with self.subTest(template=template):
-                self.assertEqual(self.label(template, "", "0.5", context), "late-set-scope")
-
-    def test_late_set_without_a_context_value_is_unlabeled(self):
-        self.assertIsNone(self.label("{% for x1 in 'a' %}{{ f2 }}{% endfor %}{% set f2 = '' %}",
-                                     "", "0.5", {"f1": 0.5}))
-
-    def test_other_set_scope_differences_are_unlabeled(self):
-        context = {"f1": 0.5}
-        for template in [
-            "{% set f1 = 2 %}{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f1 = 1 %}",
-            "{% if true %}{{ f1 }}{% endif %}{% set f1 = '' %}",
-            "{% for x1 in 'a' %}{{ ns.f1 }}{{ 'f1' }}{% endfor %}{% set f1 = '' %}",
-            "{% for x1 in 'a' %}{{ f1 }}{% endfor %}{% set f2 = '' %}",
-            "{% generation %}{{ f1 }}{% set f1 = '' %}{% endgeneration %}",
-            "{% set b = 1 %}{{ f1 }}{% set f1 %}x{% endset %}",
-            "{% set b = f1 %}{% set c %}x{% endset %}{% set f1 = '' %}",
-            "{% for x1 in 'a' %}f1{% endfor %}{% set f1 = '' %}",
-            "{% for x1 in 'a' %}{{ 'f1' }}{% endfor %}{% set f1 = '' %}",
-        ]:
-            with self.subTest(template=template):
-                self.assertIsNone(self.label(template, "", "0.5", context))
-
-    def test_non_namespace_assignment_remains_labeled(self):
-        case = {"template": "{% set x = {} %}{% set x.a = 1 %}{{ x.a }}",
-                "context": {}, "mode": "default", "options": {}}
-        jinja = {"ok": False, "error": "TemplateRuntimeError: cannot assign attribute on non-namespace object"}
-        self.assertEqual(known.label(case, jinja, {"ok": True, "output": "1"}, "c"),
-                         "ns-attr")
-
-    def test_in_test_difference_remains_labeled(self):
-        self.assertEqual(self.label("{{ 2 is in(['a', 2]) }}", "True",
-                                    'JinjaError: runtime("Cannot compare values of different types (a and 2)")', cls="b"),
-                         "in-mixed-types")
+            self.assertLabel(template, ("match", None), {"x": 5})
 
 
 if __name__ == "__main__":

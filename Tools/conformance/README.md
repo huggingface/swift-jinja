@@ -174,11 +174,35 @@ The [Fuzz workflow](../../.github/workflows/fuzz.yml)
 runs every Monday and can be started by hand.
 It generates templates for about 10 minutes,
 renders each one with Jinja2 and swift-jinja,
-minimizes the cases that differ,
-and labels each one with the rules in [`known.py`](known.py).
+labels each one that differs with [`known.py`](known.py),
+and minimizes some cases of each label.
+
+A label is a cause that the job has checked, as far as Jinja2 can show it.
+swift-jinja has no types for a tuple, a range, a dictionary view, a generator, or Markup,
+and its dictionary keys are only strings and integers,
+so a case that differs is rendered again in Jinja2
+with stand-ins for these types ([`standins.py`](standins.py)).
+If Jinja2 then gives swift-jinja's result, the missing types are the cause,
+and the label names the ones that the case needs, such as `tuple+range`.
+Other stand-ins describe templates that only swift-jinja accepts,
+such as `1|list`, and give swift-jinja's result for them.
+No label rests only on an error of Jinja2.
+
+If both engines fail, [`errors.py`](errors.py) must list their two errors as one cause.
+It has a template for each error that swift-jinja throws,
+and `test_known.py` fails if the Swift sources throw an error without one.
+A label can't tell two faults with the same category of error apart,
+such as a false overflow before a genuine one.
+An error doesn't show the output before it, so nothing checks that output either.
+
+The search for a label has a limit on its renders, and not on its time,
+so a label doesn't depend on the speed of the machine.
+A case that reaches the limit has the label `unfinished-search`.
+As a guard, a search also stops with this label if a render hangs,
+or after 120 seconds.
 
 The job fails if swift-jinja crashes or hangs on a case,
-or if a differing case matches no rule in `known.py`.
+or if a differing case has no label or an unfinished search.
 A case is skipped when Jinja2 can't render it,
 so the job also fails if either engine can't render a simple template at the start,
 if no template was compared,
@@ -192,9 +216,12 @@ and every crash or hang (`crashes.jsonl`).
 | File | Purpose |
 | --- | --- |
 | [`fuzz.py`](fuzz.py) | Runs the generator, compares results, minimizes differences, and checks a run. |
+| [`errors.py`](errors.py) | Pairs the errors of both engines that have the same cause. |
 | [`gen.py`](gen.py) | Generates templates and contexts from a seed. |
-| [`reduce.py`](reduce.py) | Minimizes a differing case while its kind of difference stays the same. |
-| [`known.py`](known.py) | Rules that label known causes of differences. |
+| [`reduce.py`](reduce.py) | Minimizes a differing case while its kind of difference and its label stay the same. |
+| [`standins.py`](standins.py) | Replaces the Python types that swift-jinja doesn't have in Jinja2. |
+| [`known.py`](known.py) | Labels the known causes of differences. |
+| [`test_known.py`](test_known.py) | Tests the labels, with both engines. |
 | [`oracle.py`](oracle.py) | Starts the two render processes and compares their results. |
 | [`report.py`](report.py) | Summarizes one or more runs by cause. |
 
@@ -209,5 +236,11 @@ uv run Tools/conformance/fuzz.py check fuzz-results
 The same seed generates the same templates,
 so `fuzz.py one '<template>' '<context>' <mode>`
 and the seed in a reproducer are enough to investigate a failure.
-When a difference is accepted, add a rule to `known.py`;
-when it's fixed, remove the rule.
+`fuzz.py one` also prints the label.
+
+Fix a new difference if you can.
+To accept one, add a stand-in to `standins.py` that gives swift-jinja's exact result.
+If both engines fail for the same reason, add the pair of errors to `errors.py`.
+Then add an example to `test_known.py`,
+and a wrong result for a similar template that must stay without a label.
+Don't label a case by its template alone, because that hides other differences.
