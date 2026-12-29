@@ -31,4 +31,15 @@ struct NumberLiteralTests {
     func refused(_ expression: String) {
         #expect(throws: JinjaError.self) { try Template("{{ \(expression) }}") }
     }
+
+    @Test(
+        "a slice with an empty step",
+        arguments: [
+            ("x[::]", "[1, 2, 3]"), ("x[ : : ]", "[1, 2, 3]"), ("x[1::]", "[2, 3]"), ("x[:1:]", "[1]"),
+            ("'abc'[::]", "abc"), ("x[::][0]", "1"),
+        ]
+    )
+    func emptyStep(_ expression: String, _ expected: String) throws {
+        #expect(try Template("{{ \(expression) }}").render(["x": [1, 2, 3]]) == expected)
+    }
 }

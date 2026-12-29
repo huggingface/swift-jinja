@@ -668,7 +668,7 @@ struct Parser: Sendable {
                 let start = try check(.colon) || check(.closeBracket) ? nil : parseExpression()
                 if match(.colon) {
                     let stop = try check(.colon) || check(.closeBracket) ? nil : parseExpression()
-                    let step = match(.colon) ? try parseExpression() : nil
+                    let step = match(.colon) && !check(.closeBracket) ? try parseExpression() : nil
                     try grow()
                     expr = .slice(expr, start: start, stop: stop, step: step)
                 } else if let index = start {
