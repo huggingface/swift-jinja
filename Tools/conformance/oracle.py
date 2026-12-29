@@ -157,11 +157,12 @@ def classify(jr, sr):
     skip     the Jinja2 side is unusable (it crashed, hung, or printed an object address)
     """
     se = str(sr.get("error", ""))
+    je = str(jr.get("error", ""))
     if se.startswith("CRASH"):
         return "crash"
-    if se.startswith("TIMEOUT"):
+    # If Jinja2 hangs too, the template has too much work for both, such as a string that doubles in a loop.
+    if se.startswith("TIMEOUT") and not je.startswith("TIMEOUT"):
         return "timeout"
-    je = str(jr.get("error", ""))
     if je.startswith(("TIMEOUT", "CRASH", "HARNESS")) or se.startswith("HARNESS"):
         return "skip"
     if jr["ok"] and ADDR.search(jr["output"]):

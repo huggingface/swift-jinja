@@ -30,6 +30,11 @@ class LabelTests(unittest.TestCase):
         self.assertIsNone(self.label("c", {"ok": False, "error": "UndefinedError: 'a' is undefined"},
                                      {"ok": True, "output": "1"}))
 
+    def test_a_template_that_hangs_both_engines_is_skipped(self):
+        hang = {"ok": False, "error": "TIMEOUT"}
+        self.assertEqual(oracle.classify(hang, hang), "skip")
+        self.assertEqual(oracle.classify({"ok": True, "output": ""}, hang), "timeout")
+
     def test_crashes_and_timeouts(self):
         for cls in ("crash", "timeout"):
             self.assertEqual(self.label(cls, {"ok": True, "output": ""}, {"ok": False, "error": ""}), cls)
