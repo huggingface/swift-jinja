@@ -82,11 +82,12 @@ public enum Filters {
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
-            parameters: ["separator", "attribute"],
-            defaults: ["separator": .string(""), "attribute": .null]
+            parameters: ["d", "attribute"],
+            defaults: ["d": .string(""), "attribute": .null],
+            aliases: ["separator": "d"]
         )
 
-        let separator = softString(arguments["separator"])
+        let separator = softString(arguments["d"])
 
         let strings: [String]
         if let attribute = arguments["attribute"], attribute != .null {
@@ -150,16 +151,10 @@ public enum Filters {
             defaults: [:]
         )
 
-        switch value {
-        case let .array(arr):
-            return arr.first ?? .undefined
-        case let .string(str):
-            return str.first.map { .string(String($0)) } ?? .undefined
-        case .object:
-            return try iterableItems(value)?.first ?? .undefined
-        default:
-            throw JinjaError.runtime("first filter requires array or string")
+        guard let items = try iterableItems(value) else {
+            throw JinjaError.runtime("first filter requires an iterable value")
         }
+        return items.first ?? .undefined
     }
 
     /// Returns the last item from an array.
@@ -179,20 +174,14 @@ public enum Filters {
             defaults: [:]
         )
 
-        switch value {
-        case let .array(arr):
-            return arr.last ?? .undefined
-        case let .string(str):
-            return str.last.map { .string(String($0)) } ?? .undefined
-        case .object:
-            return try iterableItems(value)?.last ?? .undefined
-        default:
-            throw JinjaError.runtime("last filter requires array or string")
+        guard let items = try iterableItems(value) else {
+            throw JinjaError.runtime("last filter requires an iterable value")
         }
+        return items.last ?? .undefined
     }
 
     /// The items Jinja2 iterates over: an array's elements, a string's characters,
-    /// or a mapping's keys. Other values have none.
+    /// a mapping's keys, or the two values of a group from `groupby`. Other values have none.
     static func iterableItems(_ value: Value) throws -> [Value]? {
         switch value {
         case let .array(items):
@@ -201,7 +190,11 @@ public enum Filters {
             return str.map { .string(String($0)) }
         case let .object(dict):
             try Namespace.requireMapping(dict)
-            return dict.keys.map(Value.init)
+            guard !isCycler(dict) else { throw JinjaError.runtime("Cycler is not iterable") }
+            return isGroup(dict) ? Array(dict.values) : dict.keys.map(Value.init)
+        case .undefined:
+            // Jinja2's `Undefined` iterates as an empty sequence.
+            return []
         default:
             return nil
         }
@@ -257,14 +250,13 @@ public enum Filters {
             defaults: [:]
         )
 
-        switch value {
-        case let .array(arr):
-            return .array(arr.reversed())
-        case let .string(str):
+        if case let .string(str) = value {
             return .string(String(str.reversed()))
-        default:
-            throw JinjaError.runtime("reverse filter requires array or string")
         }
+        guard let items = try iterableItems(value) else {
+            throw JinjaError.runtime("reverse filter requires an iterable value")
+        }
+        return .array(items.reversed())
     }
 
     /// Sorts an array.
@@ -309,6 +301,21 @@ public enum Filters {
     /// unpacks the same way, unlike in Jinja2, where it unpacks into its keys.
     static func isGroup(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
         object.count == 2 && object.keys.elementsEqual(["grouper", "list"])
+    }
+
+    /// Whether a dictionary stands for one of Jinja2's objects that has attributes, not keys:
+    /// a group, `loop`, or a cycler.
+    private static func hasAttributes(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
+        isGroup(object) || isCycler(object) || isLoop(object)
+    }
+
+    private static func isCycler(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
+        object.count == 3 && object["current"] != nil
+            && object["next"]?.isFunction == true && object["reset"]?.isFunction == true
+    }
+
+    private static func isLoop(_ object: OrderedDictionary<ObjectKey, Value>) -> Bool {
+        object["index0"]?.isInt == true && object["cycle"]?.isFunction == true
     }
 
     /// Groups items by a given attribute.
@@ -375,12 +382,13 @@ public enum Filters {
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
-            parameters: ["numSlices", "fillWith"],
-            defaults: ["fillWith": .null]
+            parameters: ["slices", "fill_with"],
+            defaults: ["fill_with": .null],
+            aliases: ["numSlices": "slices", "fillWith": "fill_with"]
         )
 
-        guard case let .int(numSlices) = arguments["numSlices"], numSlices != 0 else {
-            throw JinjaError.runtime("slice filter requires nonzero integer numSlices parameter")
+        guard case let .int(numSlices) = arguments["slices"], numSlices != 0 else {
+            throw JinjaError.runtime("slice filter requires nonzero integer slices parameter")
         }
 
         // Like Jinja2, a negative number of slices gives no slices.
@@ -388,7 +396,7 @@ public enum Filters {
             return .array([])
         }
 
-        let fillWith = arguments["fillWith"]!
+        let fillWith = arguments["fill_with"]!
         var result = try repeatedArray([Value](), count: numSlices)
 
         // Like Jinja2, put consecutive items in each slice,
@@ -445,12 +453,49 @@ public enum Filters {
                     try Interpreter.evaluateFilter(filterName, [$0], kwargs: [:], env: env)
                 }
             )
-        } else if let attribute = arguments["attribute"], attribute != .null {
-            let getter = try attributeGetter(attribute, default: arguments["default"]!)
+        } else if args.count == 1, kwargs["attribute"] != nil {
+            let getter = try attributeGetter(arguments["attribute"]!, default: arguments["default"]!)
             return try .array(items.map(getter))
         }
 
-        return .array([])
+        throw JinjaError.runtime("map requires a filter argument")
+    }
+
+    /// Keeps the items for which a test gives `keeping`, or whose truth is `keeping` without a test.
+    ///
+    /// The arguments after the test's name, positional and keyword, are the test's.
+    private static func filterItems(
+        _ args: [Value],
+        kwargs: [String: Value],
+        env: Environment,
+        byAttribute: Bool,
+        keeping: Bool
+    ) throws -> Value {
+        // Jinja2 doesn't read the arguments when there is nothing to test.
+        guard let value = args.first, let items = try iterableItems(value), !items.isEmpty else {
+            return .array([])
+        }
+
+        var testArgs = args.dropFirst()
+        var getter: (Value) throws -> Value = { $0 }
+        if byAttribute {
+            guard let attribute = testArgs.popFirst() else {
+                throw JinjaError.runtime("Missing parameter for attribute name")
+            }
+            getter = try attributeGetter(attribute)
+        }
+        guard let test = testArgs.popFirst() else {
+            // Like Jinja2, ignore keyword arguments without a test.
+            return .array(try items.filter { try getter($0).isTruthy == keeping })
+        }
+        guard case let .string(testName) = test else {
+            throw JinjaError.runtime("No test named \(test.pythonRepr)")
+        }
+        return .array(
+            try items.filter {
+                try Interpreter.evaluateTest(testName, [getter($0)] + testArgs, kwargs: kwargs, env: env) == keeping
+            }
+        )
     }
 
     /// Selects items that pass a test.
@@ -459,30 +504,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else {
-            return .array([])
-        }
-
-        let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
-            kwargs: kwargs,
-            parameters: ["testname"],
-            defaults: ["testname": .null]
-        )
-
-        if case let .string(testName) = arguments["testname"] {
-            let testArgs = Array(args.dropFirst(2))
-            return try .array(
-                items.filter {
-                    try Interpreter.evaluateTest(testName, [$0] + testArgs, env: env)
-                }
-            )
-        } else {
-            // No test name provided, filter by truthiness
-            return .array(
-                items.filter { $0.isTruthy }
-            )
-        }
+        try filterItems(args, kwargs: kwargs, env: env, byAttribute: false, keeping: true)
     }
 
     /// Rejects items that pass a test.
@@ -491,30 +513,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else {
-            return .array([])
-        }
-
-        let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
-            kwargs: kwargs,
-            parameters: ["testname"],
-            defaults: ["testname": .null]
-        )
-
-        if case let .string(testName) = arguments["testname"] {
-            let testArgs = Array(args.dropFirst(2))
-            return try .array(
-                items.filter {
-                    try !Interpreter.evaluateTest(testName, [$0] + testArgs, env: env)
-                }
-            )
-        } else {
-            // No test name provided, filter by falsy values
-            return .array(
-                items.filter { !$0.isTruthy }
-            )
-        }
+        try filterItems(args, kwargs: kwargs, env: env, byAttribute: false, keeping: false)
     }
 
     /// Selects items with an attribute that passes a test.
@@ -525,36 +524,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else {
-            return .array([])
-        }
-
-        // Jinja2 doesn't read the arguments when there is nothing to test.
-        if items.isEmpty { return .array([]) }
-
-        let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
-            kwargs: kwargs,
-            parameters: ["attribute", "testname"],
-            defaults: ["testname": .null]
-        )
-
-        let getter = try attributeGetter(arguments["attribute"]!)
-        let testArgs = Array(args.dropFirst(2))
-        return try .array(
-            items.filter {
-                let attrValue = try getter($0)
-                guard case let .string(testName) = arguments["testname"] else {
-                    return attrValue.isTruthy
-                }
-
-                return try Interpreter.evaluateTest(
-                    testName,
-                    [attrValue] + testArgs.dropFirst(1),
-                    env: env
-                )
-            }
-        )
+        try filterItems(args, kwargs: kwargs, env: env, byAttribute: true, keeping: true)
     }
 
     /// Rejects items with an attribute that passes a test.
@@ -565,36 +535,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first, let items = try iterableItems(value) else {
-            return .array([])
-        }
-
-        // Jinja2 doesn't read the arguments when there is nothing to test.
-        if items.isEmpty { return .array([]) }
-
-        let arguments = try resolveCallArguments(
-            args: Array(args.dropFirst()),
-            kwargs: kwargs,
-            parameters: ["attribute", "testname"],
-            defaults: ["testname": .null]
-        )
-
-        let getter = try attributeGetter(arguments["attribute"]!)
-        let testArgs = Array(args.dropFirst(2))
-        return try .array(
-            items.filter {
-                let attrValue = try getter($0)
-                guard case let .string(testName) = arguments["testname"] else {
-                    return !attrValue.isTruthy
-                }
-
-                return try !Interpreter.evaluateTest(
-                    testName,
-                    [attrValue] + testArgs.dropFirst(1),
-                    env: env
-                )
-            }
-        )
+        try filterItems(args, kwargs: kwargs, env: env, byAttribute: true, keeping: false)
     }
 
     // MARK: - Object Filters
@@ -612,14 +553,19 @@ public enum Filters {
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
-            parameters: ["attribute"],
-            defaults: [:]
+            parameters: ["name"],
+            aliases: ["attribute": "name"]
         )
 
-        guard case let .string(attribute) = arguments["attribute"] else {
-            throw JinjaError.runtime("attr filter requires attribute parameter")
+        guard case let .string(attribute) = arguments["name"] else {
+            throw JinjaError.runtime("attr filter requires a string name")
         }
 
+        if case let .object(object) = obj, Namespace.get(object) == nil {
+            if hasAttributes(object) { return object[.string(attribute)] ?? .undefined }
+            // Like Python's `getattr`, find a dictionary's methods, but not its keys.
+            guard ["items", "get", "keys", "values"].contains(attribute) else { return .undefined }
+        }
         return try PropertyMembers.evaluate(obj, attribute)
     }
 
@@ -731,7 +677,8 @@ public enum Filters {
             defaults: [:]
         )
 
-        return args.first ?? .string("")
+        // Like Jinja2's `Markup(value)`, the result is always a string.
+        return .string(softString(args.first))
     }
 
     /// Strips HTML tags from a string.
@@ -787,7 +734,7 @@ public enum Filters {
         env: Environment
     ) throws -> Value {
         _ = try resolveCallArguments(
-            args: Array(args.dropFirst()),
+            args: [],
             kwargs: kwargs,
             parameters: [],
             defaults: [:]
@@ -856,13 +803,6 @@ public enum Filters {
         } else {
             width = 79
         }
-        // Python's `textwrap` raises for a width below 1 when there is a line to wrap.
-        if width <= 0, !str.isEmpty {
-            throw JinjaError.runtime("invalid width \(width) (must be > 0)")
-        }
-        let breakLongWords = arguments["break_long_words"]!.isTruthy
-        let breakOnHyphens = arguments["break_on_hyphens"]!.isTruthy
-
         let wrapstring: String
         if case let .string(value) = arguments["wrapstring"] {
             wrapstring = value
@@ -870,72 +810,13 @@ public enum Filters {
             wrapstring = "\n"
         }
 
-        var lines = [String]()
-        let paragraphs = str.components(separatedBy: .newlines)
-        for paragraph in paragraphs {
-            var line = ""
-            let words = paragraph.components(separatedBy: .whitespaces).filter { !$0.isEmpty }
-
-            func flushLine() {
-                if !line.isEmpty {
-                    lines.append(line)
-                    line = ""
-                }
-            }
-
-            func splitToken(_ token: String) -> [String] {
-                if !breakLongWords || token.count <= width {
-                    return [token]
-                }
-
-                var parts = [String]()
-                let segments: [String]
-                if breakOnHyphens, token.contains("-") {
-                    let raw = token.split(separator: "-", omittingEmptySubsequences: false)
-                    segments = raw.enumerated().map { index, segment in
-                        if index < raw.count - 1 {
-                            return "\(segment)-"
-                        }
-                        return String(segment)
-                    }
-                } else {
-                    segments = [token]
-                }
-
-                for segment in segments {
-                    if segment.count <= width {
-                        parts.append(segment)
-                    } else {
-                        var startIndex = segment.startIndex
-                        while startIndex < segment.endIndex {
-                            let endIndex =
-                                segment.index(
-                                    startIndex,
-                                    offsetBy: width,
-                                    limitedBy: segment.endIndex
-                                ) ?? segment.endIndex
-                            parts.append(String(segment[startIndex ..< endIndex]))
-                            startIndex = endIndex
-                        }
-                    }
-                }
-                return parts
-            }
-
-            for word in words {
-                for token in splitToken(word) {
-                    if line.isEmpty {
-                        line = token
-                    } else if line.count + token.count + 1 <= width {
-                        line += " \(token)"
-                    } else {
-                        flushLine()
-                        line = token
-                    }
-                }
-            }
-
-            flushLine()
+        let lines = try pythonSplitLines(str).map { line in
+            try pythonTextWrap(
+                line,
+                width: width,
+                breakLongWords: arguments["break_long_words"]!.isTruthy,
+                breakOnHyphens: arguments["break_on_hyphens"]!.isTruthy
+            ).joined(separator: wrapstring)
         }
         return .string(lines.joined(separator: wrapstring))
     }
@@ -946,9 +827,7 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard let value = args.first else {
-            return .string("")
-        }
+        let value = args.first ?? .undefined
 
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
@@ -963,32 +842,31 @@ public enum Filters {
             bytes = num
         case let .int(num):
             bytes = Double(num)
+        case let .string(text):
+            guard let num = pythonFloat(pythonNumericText(text)) else {
+                throw JinjaError.runtime("could not convert string to float: \(value.pythonRepr)")
+            }
+            bytes = num
         default:
-            return .string("")
+            throw JinjaError.runtime("filesizeformat filter requires a number or a string")
         }
 
-        let binary = arguments["binary"]!.isTruthy
-        let unit: Double = binary ? 1024 : 1000
+        let base: Double = arguments["binary"]!.isTruthy ? 1024 : 1000
         if bytes == 1 {
             return .string("1 Byte")
         }
-        if bytes < unit {
+        if bytes < base {
             return .string("\(try truncatedInt(bytes)) Bytes")
         }
-        let exp = log(bytes) / log(unit)
-        let pre = (binary ? "KMGTPEZY" : "kMGTPEZY")
-        // Compare before converting, because `exp` is infinite or NaN when `bytes` is.
-        let clampedExp = exp < Double(pre.count) ? Swift.max(Int(exp), 1) : pre.count
-        let preIndex = pre.index(pre.startIndex, offsetBy: clampedExp - 1)
-        let preChar = pre[preIndex]
-        let suffix = binary ? "iB" : "B"
-        return .string(
-            String(
-                format: "%.1f %@\(suffix)",
-                bytes / pow(unit, Double(clampedExp)),
-                String(preChar)
-            )
-        )
+        let prefixes =
+            base == 1024 ? ["Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "Zi", "Yi"] : ["k", "M", "G", "T", "P", "E", "Z", "Y"]
+        // Values past the last prefix use it, too.
+        var index = 0
+        while index < prefixes.count - 1, !(bytes < pow(base, Double(index + 2))) {
+            index += 1
+        }
+        let size = base * bytes / pow(base, Double(index + 2))
+        return .string(String(format: "%.1f", size) + " \(prefixes[index])B")
     }
 
     /// Formats object attributes as XML attributes.
@@ -1145,7 +1023,7 @@ public enum Filters {
             args: Array(args.dropFirst()),
             kwargs: kwargs,
             parameters: policies.tojsonParameters,
-            defaults: ["indent": .null, "ensure_ascii": .null, "separators": .null, "sort_keys": .null]
+            defaults: Dictionary(uniqueKeysWithValues: policies.tojsonParameters.map { ($0, .null) })
         )
 
         var options = policies.jsonDumpsOptions
@@ -1153,16 +1031,20 @@ public enum Filters {
         switch arguments["indent"]?.booleanAsInt {
         case .int(let count):
             options.indent = count
+            options.indentString = nil
+        case .string(let string):
+            options.indentString = string
         case .null, .undefined, nil:
             break
         default:
-            throw JinjaError.runtime("tojson indent must be an integer or none")
+            throw JinjaError.runtime("tojson indent must be an integer, a string, or none")
         }
         if let ensureASCII = arguments["ensure_ascii"], ensureASCII != .null {
             options.ensureASCII = ensureASCII.isTruthy
         }
         if let separators = arguments["separators"], separators != .null {
-            guard case .array(let items) = separators, items.count == 2,
+            // As in Python, a string of two characters is also a pair.
+            guard let items = try iterableItems(separators), items.count == 2,
                 case .string(let item) = items[0], case .string(let key) = items[1]
             else {
                 throw JinjaError.runtime("tojson separators must be a pair of strings or none")
@@ -1246,7 +1128,9 @@ public enum Filters {
         }
         let padCount = width - str.count
         let padding = try repeatedString(" ", count: padCount)
-        return .string(String(padding.prefix(padCount / 2)) + str + padding.dropFirst(padCount / 2))
+        // Python puts an odd space on the left if the width is also odd, or else on the right.
+        let left = padCount / 2 + (padCount & width & 1)
+        return .string(String(padding.prefix(left)) + str + padding.dropFirst(left))
     }
 
     /// Converts a value to float.
@@ -1318,11 +1202,10 @@ public enum Filters {
             if case let .int(base) = arguments["base"]!.booleanAsInt, let converted = pythonInt(text, base: base) {
                 return .int(converted)
             }
-            // NaN, infinity, and values outside the range of `Int` give the default.
-            if let converted = pythonFloat(text), let truncated = Int(exactly: converted.rounded(.towardZero)) {
-                return .int(truncated)
-            }
-            return defaultValue
+            // NaN and infinity give the default.
+            // A value outside the range of `Int` is an error, as for a number, and not a wrong result.
+            guard let converted = pythonFloat(text), converted.isFinite else { return defaultValue }
+            return .int(try truncatedInt(converted))
         default:
             return defaultValue
         }
@@ -1349,9 +1232,8 @@ public enum Filters {
             return .array(arr)
         case let .string(str):
             return .array(str.map { .string(String($0)) })
-        case let .object(dict):
-            try Namespace.requireMapping(dict)
-            return .array(dict.keys.map(Value.init))
+        case .object:
+            return .array(try iterableItems(value) ?? [])
         default:
             return .array([])
         }
@@ -1390,18 +1272,16 @@ public enum Filters {
             defaults: ["precision": .int(0), "method": .string("common")]
         )
 
+        // Python's booleans are the integers 0 and 1.
         let precision: Int
-        if case let .int(p) = arguments["precision"]! {
+        if case let .int(p) = arguments["precision"]!.booleanAsInt {
             precision = p
         } else {
             precision = 0
         }
 
-        let method: String
-        if case let .string(m) = arguments["method"]! {
-            method = m
-        } else {
-            method = "common"
+        guard case let .string(method) = arguments["method"]!, ["common", "ceil", "floor"].contains(method) else {
+            throw JinjaError.runtime("method must be common, ceil or floor")
         }
 
         let number: Double
@@ -1412,8 +1292,14 @@ public enum Filters {
                 return .int(try pythonRound(intValue, precision: precision))
             }
             number = Double(intValue)
+            // Python multiplies and divides the integer exactly.
+            if precision >= 0 { return .double(number) }
         case let .double(doubleValue):
             if method == "common" {
+                // Like Python's `round`, rounding without a precision gives an integer.
+                guard arguments["precision"] != .null else {
+                    return .int(try truncatedInt(doubleValue.rounded(.toNearestOrEven)))
+                }
                 return .double(try pythonRound(doubleValue, precision: precision))
             }
             number = doubleValue
@@ -1421,16 +1307,15 @@ public enum Filters {
             return value  // Or throw error
         }
 
+        let divisor = pow(10.0, Double(precision))
+        let scaled = number * divisor
+        // Python has no integer for these, and no power of ten outside the range of a float.
+        guard scaled.isFinite, divisor.isFinite, divisor != 0 else {
+            throw JinjaError.runtime("Cannot round \(value) to \(precision) digits with \(method)")
+        }
         // Python's `ceil` and `floor` return an integer, which has no negative zero,
         // so add positive zero to clear the sign.
-        if method == "ceil" {
-            let divisor = pow(10.0, Double(precision))
-            return .double((ceil(number * divisor) + 0.0) / divisor)
-        } else if method == "floor" {
-            let divisor = pow(10.0, Double(precision))
-            return .double((floor(number * divisor) + 0.0) / divisor)
-        }
-        return .double(number)
+        return .double((scaled.rounded(method == "ceil" ? .up : .down) + 0.0) / divisor)
     }
 
     /// Capitalizes each word in a string.
@@ -1608,21 +1493,26 @@ public enum Filters {
             defaults: [:]
         )
 
-        if case let .string(s) = value {
-            return .string(s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-        }
-        if value.namespace != nil {
-            let safe = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
-            return .string(value.description.addingPercentEncoding(withAllowedCharacters: safe) ?? "")
-        }
-        if case .object(let dict) = value {
-            var components = URLComponents()
-            components.queryItems = dict.map { key, value in
-                URLQueryItem(name: key.stringValue, value: value.description)
+        // Like Jinja2, quote each key and value of a mapping or a list of pairs as a query string,
+        // and quote the string of anything else.
+        let pairs: [(Value, Value)]
+        switch value {
+        case let .object(dict) where value.namespace == nil:
+            pairs = dict.map { (Value($0.key), $0.value) }
+        case let .array(items):
+            pairs = try items.map { item in
+                guard let pair = try iterableItems(item), pair.count == 2 else {
+                    throw JinjaError.runtime("urlencode filter requires pairs of a key and a value")
+                }
+                return (pair[0], pair[1])
             }
-            return .string(components.percentEncodedQuery ?? "")
+        default:
+            return .string(urlQuote(value.description))
         }
-        return .string("")
+        return .string(
+            pairs.map { "\(urlQuote($0.description, forQuery: true))=\(urlQuote($1.description, forQuery: true))" }
+                .joined(separator: "&")
+        )
     }
 
     /// Batches items into groups.
@@ -1638,29 +1528,39 @@ public enum Filters {
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
-            parameters: ["batchSize", "fillWith"],
-            defaults: ["fillWith": .null]
+            parameters: ["linecount", "fill_with"],
+            defaults: ["fill_with": .null],
+            aliases: ["batchSize": "linecount", "fillWith": "fill_with"]
         )
 
-        guard case let .int(batchSize) = arguments["batchSize"], batchSize > 0 else {
-            throw JinjaError.runtime("batch filter requires positive integer batchSize parameter")
+        // Jinja2 compares the size of a batch with any value, and only an equal number ends the batch.
+        let batchSize: Int?
+        let lineCount = arguments["linecount"]!.booleanAsInt
+        switch lineCount {
+        case let .int(int): batchSize = int
+        case let .double(double): batchSize = Int(exactly: double)
+        default: batchSize = nil
         }
 
-        let fillWith = arguments["fillWith"]!
+        let fillWith = arguments["fill_with"]!
 
         var result = [Value]()
         var batch = [Value]()
         for item in items {
-            batch.append(item)
+            // Check before adding the item, as Jinja2 does, so that a size of 0 gives an empty batch first.
             if batch.count == batchSize {
                 result.append(.array(batch))
                 batch = []
             }
+            batch.append(item)
         }
         if !batch.isEmpty {
             // Like Jinja2, fill the last batch only when `fill_with` isn't none.
-            if fillWith != .null {
-                batch += try repeatedArray(fillWith, count: batchSize - batch.count)
+            if fillWith != .null, batch.count != batchSize {
+                guard case let .int(batchSize) = lineCount else {
+                    throw JinjaError.runtime("batch filter requires an integer linecount to fill the last batch")
+                }
+                batch += try repeatedArray(fillWith, count: Swift.max(0, batchSize - batch.count))
             }
             result.append(.array(batch))
         }
@@ -1721,20 +1621,22 @@ public enum Filters {
             ]
         )
 
+        let lengthArgument = arguments["length"]!.booleanAsInt
         let length: Int
-        if case let .int(l) = arguments["length"]! {
-            length = l
-        } else {
-            length = 255
+        switch lengthArgument {
+        case let .int(value): length = value
+        case let .double(value): length = try truncatedInt(value.rounded(.down))
+        default: throw JinjaError.runtime("truncate filter requires an integer length")
         }
 
         let killwords = arguments["killwords"]!.isTruthy
 
         let leeway: Int
-        if case let .int(value) = arguments["leeway"]! {
-            leeway = Swift.max(0, value)
-        } else {
-            leeway = 5
+        switch arguments["leeway"]!.booleanAsInt {
+        case let .int(value): leeway = value
+        case let .double(value): leeway = try truncatedInt(value.rounded(.down))
+        case .null: leeway = 5
+        default: throw JinjaError.runtime("truncate filter requires an integer or none for leeway")
         }
 
         let end: String
@@ -1744,9 +1646,12 @@ public enum Filters {
             end = "..."
         }
 
-        // Jinja2 asserts this before it truncates.
+        // Jinja2 asserts these before it truncates.
         guard length >= end.count else {
             throw JinjaError.runtime("expected length >= \(end.count), got \(length)")
+        }
+        guard leeway >= 0 else {
+            throw JinjaError.runtime("expected leeway >= 0, got \(leeway)")
         }
 
         // Jinja2 only asks for the value's `len()`,
@@ -1773,20 +1678,16 @@ public enum Filters {
         }
 
         // Jinja2 can't cut a list or dictionary and add `end` to it.
-        guard case let .string(str) = value else {
-            throw JinjaError.runtime("truncate filter can only shorten a string")
+        guard case let .string(str) = value, case .int = lengthArgument else {
+            throw JinjaError.runtime("truncate filter can only shorten a string, to an integer length")
         }
 
-        if killwords {
-            return .string(str.prefix(length) + end)
-        } else {
-            let truncated = str.prefix(length)
-            if let lastSpace = truncated.lastIndex(where: { $0.isWhitespace }) {
-                return .string(truncated[..<lastSpace] + end)
-            } else {
-                return .string(truncated + end)
-            }
+        // Like Jinja2, count `end` in the length, and drop a word that is cut off.
+        let truncated = str.prefix(length - end.count)
+        if !killwords, let lastSpace = truncated.lastIndex(of: " ") {
+            return .string(truncated[..<lastSpace] + end)
         }
+        return .string(truncated + end)
     }
 
     /// Returns unique items from an array.
@@ -1910,29 +1811,7 @@ public enum Filters {
             defaults: [:]
         )
 
-        func prettyPrint(_ val: Value, indent: Int = 0) -> String {
-            let indentString = String(repeating: "  ", count: indent)
-            switch val {
-            case let .array(arr):
-                if arr.isEmpty { return "[]" }
-                let items = arr.map { prettyPrint($0, indent: indent + 1) }
-                return "[\n" + items.map { "\(indentString)  \($0)" }.joined(separator: ",\n")
-                    + "\n\(indentString)]"
-            case let .object(dict):
-                if Namespace.get(dict) != nil { return val.description }
-                if dict.isEmpty { return "{}" }
-                let items = dict.map { key, value in
-                    "\(indentString)  \"\(key.stringValue)\": \(prettyPrint(value, indent: indent + 1))"
-                }
-                return "{\n" + items.joined(separator: ",\n") + "\n\(indentString)}"
-            case let .string(str):
-                return "\"\(str)\""
-            default:
-                return val.description
-            }
-        }
-
-        return .string(prettyPrint(value))
+        return .string(pythonPrettyPrint(value))
     }
 
     /// Converts URLs in text into clickable links.
@@ -1943,10 +1822,6 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        guard case let .string(text) = args.first else {
-            return .string("")
-        }
-
         let arguments = try resolveCallArguments(
             args: Array(args.dropFirst()),
             kwargs: kwargs,
@@ -1960,128 +1835,32 @@ public enum Filters {
             ]
         )
 
-        let trimUrlLimit: Int?
-        if case let .int(limit)? = arguments["trim_url_limit"] {
-            trimUrlLimit = limit
-        } else {
-            trimUrlLimit = nil
+        // Jinja2's `urlize.rel` policy adds `noopener`.
+        var relations: Set<String> = ["noopener"]
+        if case let .string(rel) = arguments["rel"] {
+            relations.formUnion(rel.unicodeScalars.split(whereSeparator: \.isPythonWhitespace).map(String.init))
         }
+        if arguments["nofollow"]!.isTruthy { relations.insert("nofollow") }
 
-        let nofollow = arguments["nofollow"]!.isTruthy
+        var target: String?
+        if case let .string(value) = arguments["target"], !value.isEmpty { target = value }
 
-        let target: String?
-        if case let .string(t)? = arguments["target"] {
-            target = t
-        } else {
-            target = nil
-        }
-
-        let rel: String?
-        if case let .string(r)? = arguments["rel"] {
-            rel = r
-        } else {
-            rel = nil
-        }
-
-        func buildAttributes() -> String {
-            var attributes = ""
-            if nofollow { attributes += " rel=\"nofollow\"" }
-            if let target = target { attributes += " target=\"\(htmlEscape(target))\"" }
-            if let rel = rel { attributes += " rel=\"\(htmlEscape(rel))\"" }
-            return attributes
-        }
-
-        let extraSchemes: Set<String> = {
-            guard case let .array(values) = arguments["extra_schemes"] else { return [] }
-            return Set(
-                values.compactMap { value in
-                    if case let .string(scheme) = value { return scheme.lowercased() }
-                    return nil
-                }
-            )
-        }()
-        let safeSchemes = Set(["http", "https", "mailto"])
-        let allowedSchemes = safeSchemes.union(extraSchemes)
-
-        let leadingPunctuation = CharacterSet(charactersIn: "([")
-        let trailingPunctuation = CharacterSet(charactersIn: ".,:;!?)\"]")
-
-        let nsText = text as NSString
-        let regex = try NSRegularExpression(pattern: "\\S+")
-        var result = ""
-        var lastIndex = 0
-        let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
-
-        for match in matches {
-            let range = match.range
-            if range.location > lastIndex {
-                // `\s` matches no character that HTML escapes.
-                result += nsText.substring(with: NSRange(location: lastIndex, length: range.location - lastIndex))
+        let schemes = try (iterableItems(arguments["extra_schemes"]!) ?? []).map { value -> String in
+            guard case let .string(scheme) = value,
+                scheme.range(of: #"^[\w.+-]{2,}:/{0,2}$"#, options: .regularExpression) != nil
+            else {
+                throw JinjaError.runtime("\(value.pythonRepr) is not a valid URI scheme prefix")
             }
-            let word = nsText.substring(with: range)
-            var core = word
-            var prefix = ""
-            var suffix = ""
-
-            while let first = core.unicodeScalars.first, leadingPunctuation.contains(first) {
-                prefix.append(Character(first))
-                core.removeFirst()
-            }
-            while let last = core.unicodeScalars.last, trailingPunctuation.contains(last) {
-                suffix.insert(Character(last), at: suffix.startIndex)
-                core.removeLast()
-            }
-
-            var replacement = htmlEscape(word)
-            if !core.isEmpty {
-                let lower = core.lowercased()
-                let hasScheme = core.contains(":")
-                let isMailto = lower.hasPrefix("mailto:")
-                let isHttp = lower.hasPrefix("http://") || lower.hasPrefix("https://")
-                let isWww = lower.hasPrefix("www.")
-                let isEmail = core.contains("@") && !isHttp && !isMailto
-
-                let schemeMatch: Bool = {
-                    guard hasScheme else { return false }
-                    let scheme = lower.split(separator: ":").first.map(String.init) ?? ""
-                    return allowedSchemes.contains(scheme)
-                }()
-
-                if isHttp || isWww || isMailto || isEmail || schemeMatch {
-                    let url: String
-                    if isEmail && !isMailto {
-                        url = "mailto:\(core)"
-                    } else if isWww {
-                        url = "https://\(core)"
-                    } else {
-                        url = core
-                    }
-
-                    let displayUrl: String
-                    if let limit = trimUrlLimit, core.count > limit {
-                        // Like Python's `url[:limit]`, a negative limit counts from the end.
-                        let length = limit >= 0 ? limit : Swift.max(0, core.count + limit)
-                        displayUrl = String(core.prefix(length)) + "..."
-                    } else {
-                        displayUrl = core
-                    }
-                    let escapedUrl = htmlEscape(url)
-                    let escapedDisplayUrl = htmlEscape(displayUrl)
-                    replacement =
-                        "\(htmlEscape(prefix))<a href=\"\(escapedUrl)\"\(buildAttributes())>\(escapedDisplayUrl)</a>"
-                        + htmlEscape(suffix)
-                }
-            }
-
-            result += replacement
-            lastIndex = range.location + range.length
+            return scheme
         }
 
-        if lastIndex < nsText.length {
-            result += nsText.substring(from: lastIndex)
-        }
-
-        return .string(result)
+        let linker = try URLLinker(
+            attributes: " rel=\"\(htmlEscape(relations.sorted().joined(separator: " ")))\""
+                + (target.map { " target=\"\(htmlEscape($0))\"" } ?? ""),
+            limit: arguments["trim_url_limit"]!,
+            schemes: schemes
+        )
+        return .string(try linker.link(htmlEscape(softString(args.first))))
     }
 
     /// Dictionary of all built-in filters available for use in templates.
@@ -2203,6 +1982,28 @@ private func namespaceSortComponent(_ entry: Value, at position: Int) throws -> 
 /// - Returns: A string suitable for string filters that accept non-string input.
 private func softString(_ value: Value?) -> String {
     (value ?? .undefined).description
+}
+
+/// Quotes a string as Jinja2's `url_quote` does.
+///
+/// - Parameter isForQuery: Whether to quote `/` and to write a space as `+`.
+private func urlQuote(_ string: String, forQuery isForQuery: Bool = false) -> String {
+    var result = ""
+    for byte in string.utf8 {
+        switch byte {
+        case UInt8(ascii: "a") ... UInt8(ascii: "z"), UInt8(ascii: "A") ... UInt8(ascii: "Z"),
+            UInt8(ascii: "0") ... UInt8(ascii: "9"), UInt8(ascii: "-"), UInt8(ascii: "."),
+            UInt8(ascii: "_"), UInt8(ascii: "~"):
+            result.unicodeScalars.append(Unicode.Scalar(byte))
+        case UInt8(ascii: "/") where !isForQuery:
+            result += "/"
+        case UInt8(ascii: " ") where isForQuery:
+            result += "+"
+        default:
+            result += String(format: "%%%02X", byte)
+        }
+    }
+    return result
 }
 
 /// Escapes HTML special characters in a string.

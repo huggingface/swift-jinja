@@ -21,6 +21,11 @@ public enum JSON {
         /// Zero or negative values insert newlines without leading spaces.
         public var indent: Int?
 
+        /// The text to indent each level by, instead of ``indent`` spaces.
+        ///
+        /// Python's `json.dumps` accepts a string for `indent`.
+        public var indentString: String?
+
         /// The separators written between items and between a key and its value.
         /// `nil` selects `json.dumps`' defaults:
         /// `", "` and `": "`, or `","` and `": "` when indenting.
@@ -104,7 +109,7 @@ extension JSON {
                 itemSeparator = separators.item
                 keySeparator = separators.key
             } else {
-                itemSeparator = options.indent == nil ? ", " : ","
+                itemSeparator = options.indent == nil && options.indentString == nil ? ", " : ","
                 keySeparator = ": "
             }
         }
@@ -173,6 +178,11 @@ extension JSON {
         }
 
         private mutating func newline(depth: Int) throws {
+            if let indentString = options.indentString {
+                output += "\n"
+                output += try repeatedString(indentString, count: depth)
+                return
+            }
             guard let indent = options.indent else { return }
             let (count, overflow) = Swift.max(0, indent).multipliedReportingOverflow(by: depth)
             output += "\n"

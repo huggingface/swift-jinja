@@ -1,11 +1,85 @@
+import Foundation
+
 // Python's strings are sequences of code points.
 // Swift's `String` counts characters, which can have several code points,
-// and compares them by canonical equivalence.
+// and compares and searches them by canonical equivalence.
+// These operations work on code points instead.
+//
+// Searches read UTF-8, because the bytes of one valid string
+// can only match another at the start of a code point.
+
+extension String.UnicodeScalarView {
+    /// Appends the code points of a string.
+    ///
+    /// `append(contentsOf:)` copies the whole view each time,
+    /// so a loop that calls it takes time that grows with the square of the result.
+    mutating func append(text: String) {
+        for scalar in text.unicodeScalars { append(scalar) }
+    }
+}
 
 extension String {
+    /// The length that Python's `len` gives.
+    var pythonCount: Int {
+        // Each code point has one byte that isn't a continuation byte.
+        func count(_ bytes: UnsafeBufferPointer<UInt8>) -> Int {
+            bytes.reduce(into: 0) { $0 += $1 & 0xC0 == 0x80 ? 0 : 1 }
+        }
+        return utf8.withContiguousStorageIfAvailable(count) ?? unicodeScalars.count
+    }
+
     /// Whether two strings have the same code points.
     func isPythonEqual(to other: String) -> Bool {
         // `==` is fast, and false for most strings that differ.
         self == other && utf8.elementsEqual(other.utf8)
+    }
+
+    /// The first `count` code points.
+    func pythonPrefix(_ count: Int) -> String {
+        String(unicodeScalars.prefix(Swift.max(0, count)))
+    }
+
+    /// Whether the string contains another, as Python's `in` does.
+    func pythonContains(_ other: String) -> Bool {
+        other.isEmpty || !utf8Offsets(of: other, limit: 1).isEmpty
+    }
+
+    /// Splits the string at a separator, which can't be empty.
+    func pythonSplit(separator: String, limit: Int? = nil) -> [String] {
+        let bytes = Array(utf8)
+        let length = separator.utf8.count
+        var parts: [String] = []
+        var start = 0
+        for offset in utf8Offsets(of: separator, limit: limit) {
+            parts.append(String(decoding: bytes[start ..< offset], as: UTF8.self))
+            start = offset + length
+        }
+        parts.append(String(decoding: bytes[start...], as: UTF8.self))
+        return parts
+    }
+
+    /// The UTF-8 offsets where a string that isn't empty occurs, without overlaps.
+    private func utf8Offsets(of other: String, limit: Int?) -> [Int] {
+        let limit = limit ?? .max
+        let needle = Array(other.utf8)
+        guard let first = needle.first, limit > 0 else { return [] }
+        func search(_ bytes: UnsafeBufferPointer<UInt8>) -> [Int] {
+            var offsets: [Int] = []
+            var index = 0
+            while index <= bytes.count - needle.count {
+                if bytes[index] == first,
+                    UnsafeBufferPointer(rebasing: bytes[index ..< index + needle.count]).elementsEqual(needle)
+                {
+                    offsets.append(index)
+                    if offsets.count == limit { break }
+                    index += needle.count
+                } else {
+                    index += 1
+                }
+            }
+            return offsets
+        }
+        return utf8.withContiguousStorageIfAvailable(search)
+            ?? Array(utf8).withUnsafeBufferPointer(search)
     }
 }

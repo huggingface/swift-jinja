@@ -304,7 +304,9 @@ struct TestsTests {
         #expect(try Tests.divisibleby([.boolean(false), .double(2.0)], kwargs: [:], env: env))
         #expect(try Tests.divisibleby([.double(2.0), .boolean(true)], kwargs: [:], env: env))
         #expect(try !Tests.divisibleby([.boolean(true), .double(2.0)], kwargs: [:], env: env))
-        #expect(try !Tests.divisibleby([.int(4), .boolean(false)], kwargs: [:], env: env))
+        #expect(throws: JinjaError.self) {
+            try Tests.divisibleby([.int(4), .boolean(false)], kwargs: [:], env: env)
+        }
     }
 
     @Test("divisibleby test with divisible integers")
@@ -339,10 +341,11 @@ struct TestsTests {
         #expect(result == false)
     }
 
-    @Test("divisibleby test with zero divisor")
+    @Test("divisibleby test with zero divisor throws")
     func divisiblebyWithZeroDivisor() throws {
-        let result = try Tests.divisibleby([.int(10), .int(0)], kwargs: [:], env: env)
-        #expect(result == false)
+        #expect(throws: JinjaError.self) {
+            try Tests.divisibleby([.int(10), .int(0)], kwargs: [:], env: env)
+        }
     }
 
     @Test("divisibleby test with non-number values")
@@ -866,10 +869,11 @@ struct TestsTests {
         #expect(result == false)
     }
 
-    @Test("in test with unsupported container returns false")
-    func inUnsupportedContainer() throws {
-        let result = try Tests.`in`([.string("a"), .int(42)], kwargs: [:], env: env)
-        #expect(result == false)
+    @Test("in test with unsupported container throws")
+    func inWithUnsupportedContainer() throws {
+        #expect(throws: JinjaError.self) {
+            try Tests.in([.string("a"), .int(42)], kwargs: [:], env: env)
+        }
     }
 
     @Test("sameas compares booleans and none by identity")

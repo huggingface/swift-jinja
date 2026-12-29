@@ -1054,7 +1054,7 @@ struct FiltersTests {
         let text = "Visit https://example.com for more info"
         let result = try Filters.urlize([.string(text)], kwargs: [:], env: env)
         if case .string(let str) = result {
-            #expect(str.contains("<a href=\"https://example.com\">"))
+            #expect(str.contains("<a href=\"https://example.com\" rel=\"noopener\">"))
             #expect(str.contains("</a>"))
         } else {
             Issue.record("Expected string result")
@@ -1066,11 +1066,11 @@ struct FiltersTests {
         let text = "Use ftp://example.com or contact me@example.com"
         let result = try Filters.urlize(
             [.string(text)],
-            kwargs: ["extra_schemes": .array([.string("ftp")])],
+            kwargs: ["extra_schemes": .array([.string("ftp:")])],
             env: env
         )
         if case .string(let str) = result {
-            #expect(str.contains("<a href=\"ftp://example.com\">"))
+            #expect(str.contains("<a href=\"ftp://example.com\" rel=\"noopener\">"))
             #expect(str.contains("<a href=\"mailto:me@example.com\">"))
         } else {
             Issue.record("Expected string result")
@@ -1084,7 +1084,7 @@ struct FiltersTests {
 
         let dict = Value.object(["a": .string("b c")])
         let dictResult = try Filters.urlencode([dict], kwargs: [:], env: env)
-        #expect(dictResult == .string("a=b%20c"))
+        #expect(dictResult == .string("a=b+c"))
     }
 
     @Test("sum filter with attribute")
@@ -1236,7 +1236,7 @@ struct FiltersTests {
     @Test("tojson filter rejects invalid template indentation")
     func tojsonFilterRejectsInvalidIndent() throws {
         #expect(throws: JinjaError.self) {
-            try Filters.tojson([.int(1)], kwargs: ["indent": "invalid"], env: env)
+            try Filters.tojson([.int(1)], kwargs: ["indent": 1.5], env: env)
         }
     }
 
@@ -2085,8 +2085,7 @@ struct FiltersTests {
 
     @Test("map filter with no attribute or filterName")
     func mapFilterNoAttributeOrFilter() throws {
-        let result = try Filters.map([.array([.int(1)])], kwargs: [:], env: env)
-        #expect(result == .array([]))
+        #expect(throws: JinjaError.self) { try Filters.map([.array([.int(1)])], kwargs: [:], env: env) }
     }
 
     @Test("select filter with non-array")
@@ -2222,11 +2221,14 @@ struct FiltersTests {
     @Test("attr filter with attribute")
     func attrFilterWithAttribute() throws {
         let result = try Filters.attr(
-            [.object(["name": .string("test")]), .string("name")],
+            [Namespace(attributes: ["name": .string("test")]).value, .string("name")],
             kwargs: [:],
             env: env
         )
         #expect(result == .string("test"))
+        // Like Python's `getattr`, the filter doesn't read a dictionary's keys.
+        let key = try Filters.attr([.object(["name": .string("test")]), .string("name")], env: env)
+        #expect(key == .undefined)
     }
 
     @Test("dictsort filter with non-object")
@@ -2436,14 +2438,12 @@ struct FiltersTests {
 
     @Test("filesizeformat filter with non-numeric")
     func filesizeformatFilterNonNumeric() throws {
-        let result = try Filters.filesizeformat([.string("abc")], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        #expect(throws: JinjaError.self) { try Filters.filesizeformat([.string("abc")], kwargs: [:], env: env) }
     }
 
     @Test("filesizeformat filter with no args")
     func filesizeformatFilterNoArgs() throws {
-        let result = try Filters.filesizeformat([], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        #expect(throws: JinjaError.self) { try Filters.filesizeformat([], kwargs: [:], env: env) }
     }
 
     @Test("filesizeformat filter with binary mode")
@@ -2945,12 +2945,9 @@ struct FiltersTests {
 
     @Test("round filter unknown method")
     func roundFilterUnknownMethod() throws {
-        let result = try Filters.round(
-            [.double(2.5), .int(0), .string("unknown")],
-            kwargs: [:],
-            env: env
-        )
-        #expect(result == .double(2.5))
+        #expect(throws: JinjaError.self) {
+            try Filters.round([.double(2.5), .int(0), .string("unknown")], kwargs: [:], env: env)
+        }
     }
 
     @Test("title filter coerces a non-string (like Jinja2) rather than emptying")
@@ -3010,7 +3007,7 @@ struct FiltersTests {
     @Test("urlencode filter with non-string/object")
     func urlencodeFilterNonStringObject() throws {
         let result = try Filters.urlencode([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        #expect(result == .string("42"))
     }
 
     @Test("batch filter with non-array")
@@ -3022,7 +3019,7 @@ struct FiltersTests {
     @Test("batch filter missing batchSize throws")
     func batchFilterMissingBatchSize() throws {
         #expect(throws: JinjaError.self) {
-            try Filters.batch([.array([.int(1)]), .string("x")], kwargs: [:], env: env)
+            try Filters.batch([.array([.int(1)])], kwargs: [:], env: env)
         }
     }
 
@@ -3088,7 +3085,7 @@ struct FiltersTests {
             env: env
         )
         if case .string(let str) = result {
-            #expect(str == "hello beau...")
+            #expect(str == "hello b...")
         } else {
             Issue.record("Expected string result")
         }
@@ -3102,7 +3099,7 @@ struct FiltersTests {
             env: env
         )
         if case .string(let str) = result {
-            #expect(str == "verylongwo...")
+            #expect(str == "verylon...")
         } else {
             Issue.record("Expected string result")
         }
@@ -3222,7 +3219,7 @@ struct FiltersTests {
     @Test("pprint filter with string")
     func pprintFilterString() throws {
         let result = try Filters.pprint([.string("hello")], kwargs: [:], env: env)
-        #expect(result == .string("\"hello\""))
+        #expect(result == .string("'hello'"))
     }
 
     @Test("pprint filter with number")
@@ -3234,7 +3231,7 @@ struct FiltersTests {
     @Test("urlize filter with non-string")
     func urlizeFilterNonString() throws {
         let result = try Filters.urlize([.int(42)], kwargs: [:], env: env)
-        #expect(result == .string(""))
+        #expect(result == .string("42"))
     }
 
     @Test("urlize filter with trim_url_limit")
@@ -3259,7 +3256,7 @@ struct FiltersTests {
             env: env
         )
         if case .string(let str) = result {
-            #expect(str.contains("rel=\"nofollow\""))
+            #expect(str.contains("rel=\"nofollow noopener\""))
         } else {
             Issue.record("Expected string result")
         }
