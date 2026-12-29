@@ -197,7 +197,9 @@ An error doesn't show the output before it, so nothing checks that output either
 
 The search for a label has a limit on its renders, and not on its time,
 so a label doesn't depend on the speed of the machine.
-A case that reaches the limit, or whose renders hang, has the label `unfinished-search`.
+A case that reaches the limit has the label `unfinished-search`.
+As a guard, a search also stops with this label if a render hangs,
+or after 120 seconds.
 
 The job fails if swift-jinja crashes or hangs on a case,
 or if a differing case has no label or an unfinished search.
