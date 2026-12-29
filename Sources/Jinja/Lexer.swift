@@ -418,16 +418,13 @@ enum Lexer: Sendable {
         }
 
         // Numbers
-        if isDigit(char) {
+        if isDecimalDigit(char) {
             // As in Jinja2, a number right after a dot has no fraction,
             // so `foo.0.1` is `foo[0][1]`, not `foo` and `0.1`.
             let followsDot = position > source.startIndex && source[source.index(before: position)] == "."
-            return extractNumberToken(
-                from: source,
-                at: position,
-                charPosition: charPosition,
-                allowsFraction: !followsDot
-            )
+            if let end = numberEnd(in: source, from: position, allowsFloat: !followsDot) {
+                return (Token(kind: .number, value: Substring(source[position ..< end]), position: charPosition), end)
+            }
         }
 
         // Identifiers and keywords
@@ -510,33 +507,82 @@ enum Lexer: Sendable {
         throw JinjaError.lexer("Unclosed string at position \(charPosition)")
     }
 
-    private static func isDigit(_ scalar: Unicode.Scalar) -> Bool {
-        scalar.properties.numericType != nil
+    /// Whether a scalar is an ASCII digit.
+    ///
+    /// Jinja2 also accepts digits of other scripts after the first digit of a number.
+    /// This lexer doesn't, for the reason that ``pythonNumericText(_:)`` gives.
+    private static func isDecimalDigit(_ scalar: Unicode.Scalar) -> Bool {
+        ("0" ... "9").contains(scalar)
     }
 
-    private static func extractNumberToken(
-        from source: String.UnicodeScalarView,
-        at position: String.Index,
-        charPosition: Int,
-        allowsFraction: Bool
-    ) -> (Token, String.Index) {
-        var pos = position
-        var hasDot = false
-        let startPos = position
-
-        while pos < source.endIndex {
-            let char = source[pos]
-            if isDigit(char) {
-                pos = source.index(after: pos)
-            } else if char == "." && allowsFraction && !hasDot {
-                hasDot = true
-                pos = source.index(after: pos)
-            } else {
-                break
-            }
+    /// The end of the number literal at a position, or `nil` if there is none.
+    ///
+    /// The rules are those of Jinja2's lexer, which takes the longest number
+    /// and reads the text after it as another token:
+    /// `1__0` is `1` and the name `__0`, and `01` is `0` and `1`.
+    private static func numberEnd(
+        in source: String.UnicodeScalarView,
+        from start: String.Index,
+        allowsFloat: Bool
+    ) -> String.Index? {
+        func scalar(at index: String.Index) -> Unicode.Scalar? {
+            index < source.endIndex ? source[index] : nil
+        }
+        func decimalDigitsEnd(from index: String.Index) -> String.Index? {
+            digitsEnd(in: source, from: index, where: isDecimalDigit)
         }
 
-        return (Token(kind: .number, value: Substring(source[startPos ..< pos]), position: charPosition), pos)
+        guard let wholeEnd = decimalDigitsEnd(from: start) else { return nil }
+
+        if allowsFloat {
+            var end = wholeEnd
+            if scalar(at: end) == ".", let fractionEnd = decimalDigitsEnd(from: source.index(after: end)) {
+                end = fractionEnd
+            }
+            if let marker = scalar(at: end), marker == "e" || marker == "E" {
+                var exponent = source.index(after: end)
+                if let sign = scalar(at: exponent), sign == "+" || sign == "-" {
+                    exponent = source.index(after: exponent)
+                }
+                end = decimalDigitsEnd(from: exponent) ?? end
+            }
+            if end != wholeEnd { return end }
+        }
+
+        guard source[start] == "0" else { return wholeEnd }
+        let marker = source.index(after: start)
+        let isDigit: (Unicode.Scalar) -> Bool
+        switch scalar(at: marker) {
+        case "b", "B":
+            isDigit = { ("0" ... "1").contains($0) }
+        case "o", "O":
+            isDigit = { ("0" ... "7").contains($0) }
+        case "x", "X":
+            isDigit = { isDecimalDigit($0) || ("a" ... "f").contains($0) || ("A" ... "F").contains($0) }
+        default:
+            return digitsEnd(in: source, from: start, where: { $0 == "0" })
+        }
+        return digitsEnd(in: source, from: source.index(after: marker), afterPrefix: true, where: isDigit) ?? marker
+    }
+
+    /// The end of a run of digits that single underscores can separate, or `nil` if there are no digits.
+    private static func digitsEnd(
+        in source: String.UnicodeScalarView,
+        from start: String.Index,
+        afterPrefix: Bool = false,
+        where isDigit: (Unicode.Scalar) -> Bool
+    ) -> String.Index? {
+        var end: String.Index?
+        var index = start
+        while index < source.endIndex {
+            if source[index] == "_", afterPrefix || end != nil {
+                index = source.index(after: index)
+            }
+            guard index < source.endIndex, isDigit(source[index]) else { break }
+            index = source.index(after: index)
+            end = index
+        }
+        return end
     }
 
     private static func extractIdentifierToken(

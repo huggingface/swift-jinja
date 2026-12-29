@@ -668,7 +668,7 @@ struct Parser: Sendable {
                 let start = try check(.colon) || check(.closeBracket) ? nil : parseExpression()
                 if match(.colon) {
                     let stop = try check(.colon) || check(.closeBracket) ? nil : parseExpression()
-                    let step = match(.colon) ? try parseExpression() : nil
+                    let step = match(.colon) && !check(.closeBracket) ? try parseExpression() : nil
                     try grow()
                     expr = .slice(expr, start: start, stop: stop, step: step)
                 } else if let index = start {
@@ -714,8 +714,8 @@ struct Parser: Sendable {
             return .string(value)
         case .number:
             advance()
-            if token.value.contains(".") {
-                guard let value = Double(String(token.value)) else {
+            if token.isFloatLiteral {
+                guard let value = Double(token.value.filter { $0 != "_" }) else {
                     throw JinjaError.parser("Invalid number literal '\(token.value)'.")
                 }
                 return .number(value)
@@ -851,13 +851,11 @@ struct Parser: Sendable {
     /// Converts an integer literal token to `Int`,
     /// throwing instead of substituting another value when it doesn't fit.
     private func parseIntegerLiteral(_ token: Token) throws -> Int {
-        if let value = Int(token.value) {
-            return value
-        }
-        if token.value.utf8.allSatisfy({ (UInt8(ascii: "0") ... UInt8(ascii: "9")).contains($0) }) {
+        guard let value = pythonInt(String(token.value), base: 0) else {
+            // The lexer accepts only valid literals, so the value is outside the range of `Int`.
             throw JinjaError.parser("Integer literal '\(token.value)' is too large.")
         }
-        throw JinjaError.parser("Invalid integer literal '\(token.value)'.")
+        return value
     }
 
     @inline(__always)
@@ -941,7 +939,7 @@ struct Parser: Sendable {
     private mutating func consumeIntegerAttribute() throws -> Int {
         let token = advance()
         let digits = token.value
-        guard !digits.contains("."), digits.first != "0" || digits.allSatisfy({ $0 == "0" }) else {
+        guard !token.isFloatLiteral else {
             throw JinjaError.parser("Invalid integer '\(digits)' after '.'.")
         }
         let index = try parseIntegerLiteral(token)
@@ -954,6 +952,15 @@ struct Parser: Sendable {
 }
 
 // MARK: -
+
+extension Token {
+    /// Whether a number token has a fraction or an exponent.
+    /// The letter `e` in `0xe` is a digit.
+    fileprivate var isFloatLiteral: Bool {
+        let isHexadecimal = value.hasPrefix("0x") || value.hasPrefix("0X")
+        return !isHexadecimal && value.contains { ".eE".contains($0) }
+    }
+}
 
 extension Token.Kind {
     fileprivate static let allowedAsIdentifier: Set<Token.Kind> = [

@@ -75,12 +75,16 @@ struct IntegerLiteralTests {
             expected: "Integer literal '99999999999999999999' is too large."
         ),
         Case(
-            template: "{{ \u{00B2} }}",
-            expected: "Invalid integer literal '\u{00B2}'."
+            template: "{{ 0x8000000000000000 }}",
+            expected: "Integer literal '0x8000000000000000' is too large."
         ),
         Case(
-            template: "{{ 1.\u{00B2} }}",
-            expected: "Invalid number literal '1.\u{00B2}'."
+            template: "{{ 1_000_000_000_000_000_000_000 }}",
+            expected: "Integer literal '1_000_000_000_000_000_000_000' is too large."
+        ),
+        Case(
+            template: "{{ foo.0x8000000000000000 }}",
+            expected: "Integer literal '0x8000000000000000' is too large."
         ),
     ]
 

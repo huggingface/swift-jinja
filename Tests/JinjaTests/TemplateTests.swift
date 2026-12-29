@@ -1370,16 +1370,12 @@ struct TemplateTests {
         }
     }
 
-    // Jinja2 reads these as `foo[1]`, `foo[10]`, and `foo[99999999999999999999]`,
-    // but this package has no hexadecimal, underscore-separated, or arbitrary-precision integers,
-    // so these throw instead of reading a different item.
+    // Jinja2 reads this as `foo[99999999999999999999]`,
+    // but this package has no arbitrary-precision integers,
+    // so it throws instead of reading a different item.
     @Test(
         "Unsupported integer attributes",
-        arguments: [
-            "{{ foo.0x1 }}",
-            "{{ foo.1_0 }}",
-            "{{ foo.99999999999999999999 }}",
-        ]
+        arguments: ["{{ foo.99999999999999999999 }}"]
     )
     func unsupportedIntegerAttributes(template: String) {
         #expect(throws: JinjaError.self) {
