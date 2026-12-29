@@ -37,7 +37,7 @@ for d in args:
 # Relabel with the current rules so that rule edits apply to earlier runs.
 lab_all = collections.Counter()
 for r in rows:
-    r["label"] = known.label(r["case"], r["jinja2"], r["swift"], r["class"])
+    r["label"] = known.label(r["jinja2"], r["class"])
     lab_all[r["label"] or "UNLABELED"] += 1
 parts = known.describe()
 

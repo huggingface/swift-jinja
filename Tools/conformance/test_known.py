@@ -48,19 +48,10 @@ def thrown_messages(source):
 class LabelTests(unittest.TestCase):
     """Labels of recorded results."""
 
-    def label(self, cls, jinja, swift):
-        return known.label({}, jinja, swift, cls)
-
-    def test_an_output_without_standins_is_unlabeled(self):
-        self.assertIsNone(self.label("a", {"ok": True, "output": "(1, 2)"}, {"ok": True, "output": "[1, 2]"}))
-
-    def test_an_unknown_error_is_unlabeled(self):
-        self.assertIsNone(self.label("b", {"ok": True, "output": ""},
-                                     {"ok": False, "error": 'JinjaError: runtime("Unrelated failure")'}))
-        self.assertIsNone(self.label("b", {"ok": True, "output": "2"},
-                                     {"ok": False, "error": 'JinjaError: runtime("Integer overflow in 1 + 1")'}))
-        self.assertIsNone(self.label("c", {"ok": False, "error": "UndefinedError: 'a' is undefined"},
-                                     {"ok": True, "output": "1"}))
+    def test_a_result_without_standins_is_unlabeled(self):
+        for cls, jr in [("a", {"ok": True, "output": "(1, 2)"}), ("b", {"ok": True, "output": "2"}),
+                        ("c", {"ok": False, "error": "UndefinedError: 'a' is undefined"})]:
+            self.assertIsNone(known.label(jr, cls))
 
     def test_a_template_that_hangs_both_engines_is_skipped(self):
         hang = {"ok": False, "error": "TIMEOUT"}
@@ -69,7 +60,7 @@ class LabelTests(unittest.TestCase):
 
     def test_crashes_and_timeouts(self):
         for cls in ("crash", "timeout"):
-            self.assertEqual(self.label(cls, {"ok": True, "output": ""}, {"ok": False, "error": ""}), cls)
+            self.assertEqual(known.label({"ok": True, "output": ""}, cls), cls)
 
     def test_messages_in_swift_sources(self):
         messages, unknown = thrown_messages(r'''

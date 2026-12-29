@@ -186,7 +186,7 @@ class Oracle:
 
     def with_label(self, case, jr, sr, cls):
         jr = self.explain(case, jr, sr, cls)
-        return jr, sr, cls, known.label(case, jr, sr, cls)
+        return jr, sr, cls, known.label(jr, cls)
 
     def close(self):
         self.j.close()
@@ -346,7 +346,7 @@ def cmd_check(args):
     causes = collections.Counter()
     for line in open(out / "diffs.jsonl"):
         rec = json.loads(line)
-        label = known.label(rec["case"], rec["jinja2"], rec["swift"], rec["class"])
+        label = known.label(rec["jinja2"], rec["class"])
         causes[label or "UNLABELED"] += 1
         if "min" in rec:
             reproducers.append(reproducer(rec, label))

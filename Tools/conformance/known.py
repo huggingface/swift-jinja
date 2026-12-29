@@ -78,7 +78,7 @@ assert set(STANDINS) == {*oracle.STANDIN_TYPES, oracle.STANDIN_FOLDING, *oracle.
 # The label of a case if the search for its cause stopped before it had an answer.
 UNFINISHED = "unfinished-search"
 
-def label(case, jr, sr, cls):
+def label(jr, cls):
     """The cause of a difference, or None if it isn't known."""
     if cls in ("crash", "timeout"):
         return cls
