@@ -822,7 +822,11 @@ struct Parser: Sendable {
                     advance()  // consume identifier
                     advance()  // consume equals
                     let value = try parseExpression()
-                    guard kwargs.updateValue(value, forKey: String(lookahead.value)) == nil else {
+                    // Jinja2 compiles the name to Python, which reads an identifier in the form NFKC.
+                    let isASCII = lookahead.value.utf8.allSatisfy { $0 < 0x80 }
+                    let name =
+                        isASCII ? String(lookahead.value) : lookahead.value.precomposedStringWithCompatibilityMapping
+                    guard kwargs.updateValue(value, forKey: name) == nil else {
                         throw JinjaError.parser("Keyword argument '\(lookahead.value)' is repeated.")
                     }
                 } else {

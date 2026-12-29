@@ -450,7 +450,7 @@ public enum Value: Sendable {
         case let (.double(a), .int(b)):
             return Self.compareExactly(b, a).map { -$0 }
         case let (.string(a), .string(b)):
-            return a < b ? -1 : a > b ? 1 : 0
+            return a.isPythonLess(than: b) ? -1 : b.isPythonLess(than: a) ? 1 : 0
         case (.boolean, .boolean), (.boolean, .int), (.boolean, .double),
             (.int, .boolean), (.double, .boolean):
             // Python orders booleans as the integers 0 and 1.
@@ -498,8 +498,7 @@ public enum Value: Sendable {
             return items.contains { self.canBeSameObject(as: $0) || self.isEquivalent(to: $0) }
         case let .string(str):
             guard case let .string(substr) = self else { return false }
-            guard !substr.isEmpty else { return true }  // '' in 'abc' -> true
-            return str.contains(substr)
+            return str.pythonContains(substr)
         case let .object(dict):
             try Namespace.requireMapping(dict)
             guard let key = ObjectKey(equalTo: self) else { return false }
@@ -519,7 +518,7 @@ public enum Value: Sendable {
     func canBeSameObject(as other: Value) -> Bool {
         switch (self, other) {
         case let (.double(a), .double(b)) where a.isNaN: b.isNaN
-        case let (.string(a), .string(b)): a.isPythonEqual(to: b)
+        case (.object, .object): self == other && isEquivalent(to: other)
         default: self == other
         }
     }
@@ -529,7 +528,8 @@ public enum Value: Sendable {
     /// This is similar to `==`, but compares numbers as Python does:
     /// an `Int` and a `Double` are equivalent if they represent the same number,
     /// and `true` and `false` are equivalent to 1 and 0.
-    /// The order of an object's keys doesn't matter.
+    /// The order of an object's keys doesn't matter,
+    /// and strings are equivalent if they have the same code points.
     ///
     /// - Parameters:
     ///   - other: The value to compare for equivalence.
@@ -545,7 +545,7 @@ public enum Value: Sendable {
         case let (.double(a), .int(b)):
             return Int(exactly: a) == b
         case let (.string(a), .string(b)):
-            return a == b
+            return a.isPythonEqual(to: b)
         case let (.boolean(a), .boolean(b)):
             return a == b
         // Python's `bool` is a subclass of `int`, so `True == 1` and `False == 0.0`.
@@ -692,9 +692,12 @@ extension Unicode.Scalar {
 
 extension Value: Equatable {
     /// Compares two values for equality.
+    ///
+    /// Strings are equal if they have the same code points,
+    /// so a precomposed character doesn't equal its decomposed form.
     public static func == (lhs: Value, rhs: Value) -> Bool {
         switch (lhs, rhs) {
-        case let (.string(lhs), .string(rhs)): return lhs == rhs
+        case let (.string(lhs), .string(rhs)): return lhs.isPythonEqual(to: rhs)
         case let (.double(lhs), .double(rhs)): return lhs == rhs
         case let (.int(lhs), .int(rhs)): return lhs == rhs
         case let (.boolean(lhs), .boolean(rhs)): return lhs == rhs
@@ -914,6 +917,18 @@ public enum ObjectKey: Hashable, Sendable {
     /// An integer key, from a numeric literal.
     case int(Int)
 
+    /// Whether two keys are the same dictionary key in Python.
+    ///
+    /// String keys are the same if they have the same code points,
+    /// so a precomposed character and its decomposed form are different keys.
+    public static func == (lhs: ObjectKey, rhs: ObjectKey) -> Bool {
+        switch (lhs, rhs) {
+        case let (.string(a), .string(b)): return a.isPythonEqual(to: b)
+        case let (.int(a), .int(b)): return a == b
+        default: return false
+        }
+    }
+
     /// Creates an object key from a runtime value.
     ///
     /// A Boolean becomes the integer key 0 or 1,
@@ -949,7 +964,7 @@ public enum ObjectKey: Hashable, Sendable {
     /// Compares this key to another key.
     ///
     /// Integer keys compare numerically and sort before string keys.
-    /// String keys compare lexicographically using the given options.
+    /// String keys compare by code points, or as Foundation compares them if there are options.
     ///
     /// - Parameters:
     ///   - other: The key to compare against.
@@ -965,7 +980,9 @@ public enum ObjectKey: Hashable, Sendable {
             if a > b { return .orderedDescending }
             return .orderedSame
         case let (.string(a), .string(b)):
-            return a.compare(b, options: options)
+            guard options.isEmpty else { return a.compare(b, options: options) }
+            if a.isPythonLess(than: b) { return .orderedAscending }
+            return b.isPythonLess(than: a) ? .orderedDescending : .orderedSame
         case (.int, .string):
             return .orderedAscending
         case (.string, .int):

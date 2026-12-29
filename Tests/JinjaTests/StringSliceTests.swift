@@ -2,10 +2,8 @@ import Testing
 
 @testable import Jinja
 
-/// Slicing a string selects characters (extended grapheme clusters)
+/// Slicing a string selects code points, as in Python,
 /// with the same bounds and steps as slicing a list.
-/// For strings where each character is one Unicode scalar,
-/// the expected results match Python.
 @Suite("String slices")
 struct StringSliceTests {
     struct Case: CustomTestStringConvertible, Sendable {
@@ -39,22 +37,26 @@ struct StringSliceTests {
         Case(string: "héllo wörld", slice: "-5:", expected: "wörld"),
         Case(string: "héllo wörld", slice: "::3", expected: "hlwl"),
         Case(string: "héllo wörld", slice: "7:1:-2", expected: "ö l"),
-        // Characters with several Unicode scalars
-        Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "1:3", expected: "e\u{301}🇺🇸"),
-        Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "::-1", expected: "本日🇺🇸e\u{301}👨‍👩‍👧"),
-        Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "::2", expected: "👨‍👩‍👧🇺🇸本"),
+        // Characters with several code points
+        Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "1:3", expected: "\u{200D}\u{1F469}"),
+        Case(
+            string: "👨‍👩‍👧e\u{301}🇺🇸日本",
+            slice: "::-1",
+            expected: "本日\u{1F1F8}\u{1F1FA}\u{301}e\u{1F467}\u{200D}\u{1F469}\u{200D}\u{1F468}"
+        ),
+        Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "::2", expected: "\u{1F468}\u{1F469}\u{1F467}\u{301}\u{1F1F8}本"),
         Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "-2:", expected: "日本"),
-        Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "-10:1", expected: "👨‍👩‍👧"),
-        Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "3:10", expected: "日本"),
-        Case(string: "a\r\nb\rc", slice: "1:3", expected: "\r\nb"),
-        Case(string: "a\r\nb\rc", slice: "::-1", expected: "c\rb\r\na"),
-        Case(string: "a\r\nb\rc", slice: "::2", expected: "abc"),
+        Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "-10:1", expected: ""),
+        Case(string: "👨‍👩‍👧e\u{301}🇺🇸日本", slice: "3:10", expected: "\u{200D}\u{1F467}e\u{301}\u{1F1FA}\u{1F1F8}日"),
+        Case(string: "a\r\nb\rc", slice: "1:3", expected: "\r\n"),
+        Case(string: "a\r\nb\rc", slice: "::-1", expected: "c\rb\n\ra"),
+        Case(string: "a\r\nb\rc", slice: "::2", expected: "a\n\r"),
     ]
 
     @Test(arguments: cases)
     func slice(_ c: Case) throws {
         let rendered = try Template("{{ s[\(c.slice)] }}").render(["s": .string(c.string)])
-        #expect(rendered == c.expected)
+        #expect(Array(rendered.unicodeScalars) == Array(c.expected.unicodeScalars))
     }
 
     /// Slicing a string gives the same characters as
@@ -76,15 +78,18 @@ struct StringSliceTests {
 
         // Render every slice in one template, separated by a character
         // that isn't in any of the strings.
+        // A slice can start with a combining code point, so split at code points.
         let stringSlices = expressions.map { "{{ s[\($0)] }}" }.joined(separator: "|")
         let listSlices = expressions.map { "{{ (s | list)[\($0)] | join }}" }.joined(separator: "|")
         let context: [String: Value] = ["s": .string(string)]
-        let actual = try Template(stringSlices).render(context).split(separator: "|", omittingEmptySubsequences: false)
-        let expected = try Template(listSlices).render(context).split(separator: "|", omittingEmptySubsequences: false)
+        let actual = try Template(stringSlices).render(context).unicodeScalars
+            .split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        let expected = try Template(listSlices).render(context).unicodeScalars
+            .split(separator: "|", omittingEmptySubsequences: false).map(String.init)
 
         #expect(actual.count == expressions.count)
         for (expression, (actual, expected)) in zip(expressions, zip(actual, expected)) {
-            #expect(actual == expected, "s[\(expression)]")
+            #expect(Array(actual.unicodeScalars) == Array(expected.unicodeScalars), "s[\(expression)]")
         }
     }
 }

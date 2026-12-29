@@ -18,7 +18,7 @@ private struct PrettyPrinter {
     ///   - level: The number of lists and dictionaries around the value.
     mutating func write(_ value: Value, indent: Int, allowance: Int, level: Int) {
         let repr = Self.sortingKeys(value).pythonRepr
-        guard repr.unicodeScalars.count > width - indent - allowance else {
+        guard repr.pythonCount > width - indent - allowance else {
             output += repr
             return
         }
@@ -41,7 +41,7 @@ private struct PrettyPrinter {
                 output += "\(key.repr): "
                 write(
                     key.value,
-                    indent: indent + 1 + key.repr.unicodeScalars.count + 2,
+                    indent: indent + 1 + key.repr.pythonCount + 2,
                     allowance: isLast ? allowance + 1 : 1,
                     level: level + 1
                 )
@@ -65,7 +65,7 @@ private struct PrettyPrinter {
         for (lineIndex, line) in lines.enumerated() {
             let isLastLine = lineIndex == lines.count - 1
             let repr = line.pythonRepr
-            if repr.unicodeScalars.count <= width - indent - (isLastLine ? allowance : 0) {
+            if repr.pythonCount <= width - indent - (isLastLine ? allowance : 0) {
                 literals.append(repr)
                 continue
             }
@@ -74,7 +74,7 @@ private struct PrettyPrinter {
             for (partIndex, part) in parts.enumerated() {
                 let isLastPart = isLastLine && partIndex == parts.count - 1
                 let candidate = current + part
-                if candidate.pythonRepr.unicodeScalars.count > width - indent - (isLastPart ? allowance : 0) {
+                if candidate.pythonRepr.pythonCount > width - indent - (isLastPart ? allowance : 0) {
                     if !current.isEmpty { literals.append(current.pythonRepr) }
                     current = part
                 } else {

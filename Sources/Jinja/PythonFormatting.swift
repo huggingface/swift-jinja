@@ -75,25 +75,25 @@ private func pythonFormat(
         guard end < scalars.count else {
             throw JinjaError.runtime("expected '}' before end of string")
         }
-        let field = String(String.UnicodeScalarView(scalars[(index + 1) ..< end]))
+        let field = scalars[(index + 1) ..< end]
         index = end + 1
 
         // Split the field into its name, conversion, and format spec.
         let nameEnd = field.firstIndex { $0 == "!" || $0 == ":" } ?? field.endIndex
-        let name = field[..<nameEnd]
-        guard !name.contains("."), !name.contains("[") else {
+        let name = String(String.UnicodeScalarView(field[..<nameEnd]))
+        guard !field[..<nameEnd].contains(where: { $0 == "." || $0 == "[" }) else {
             throw JinjaError.runtime(
-                "format() doesn't support attribute or item access in field '{\(field)}'"
+                "format() doesn't support attribute or item access in field '{\(name)}'"
             )
         }
-        var conversion: Character?
+        var conversion: Unicode.Scalar?
         var rest = field[nameEnd...]
         if rest.first == "!" {
             rest = rest.dropFirst()
-            guard let character = rest.first else {
-                throw JinjaError.runtime("format() field '{\(field)}' is missing a conversion")
+            guard let scalar = rest.first else {
+                throw JinjaError.runtime("format() field '{\(name)!}' is missing a conversion")
             }
-            conversion = character
+            conversion = scalar
             rest = rest.dropFirst()
             guard rest.isEmpty || rest.first == ":" else {
                 throw JinjaError.runtime("expected ':' after conversion specifier")
@@ -129,10 +129,11 @@ private func pythonFormat(
             }
             value = args[position]
         } else {
-            guard let keywordValue = kwargs[String(name)] else {
+            // A Swift dictionary also finds a canonically equivalent key.
+            guard let position = kwargs.index(forKey: name), kwargs[position].key.isPythonEqual(to: name) else {
                 throw JinjaError.runtime("format() is missing keyword argument '\(name)'")
             }
-            value = keywordValue
+            value = kwargs[position].value
         }
 
         // Python would show a function's memory address, which can't match.
@@ -142,7 +143,7 @@ private func pythonFormat(
 
         // A format spec can contain fields, such as `{:>{width}}`.
         let spec = try pythonFormat(
-            string: String(rest.dropFirst()),
+            string: String(String.UnicodeScalarView(rest.dropFirst())),
             args: args,
             kwargs: kwargs,
             numbering: &numbering,
