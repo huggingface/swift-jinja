@@ -1130,7 +1130,7 @@ public enum Filters {
         let padding = try repeatedString(" ", count: padCount)
         // Python puts an odd space on the left if the width is also odd, or else on the right.
         let left = padCount / 2 + (padCount & width & 1)
-        return .string(padding.prefix(left) + str + padding.dropFirst(left))
+        return .string(String(padding.prefix(left)) + str + padding.dropFirst(left))
     }
 
     /// Converts a value to float.
