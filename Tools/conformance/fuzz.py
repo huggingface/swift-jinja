@@ -117,8 +117,6 @@ class Oracle:
         """Record in jr["standins"] the stand-ins that make Jinja2 agree with swift-jinja.
 
         See standins.py.  Two errors agree only if known.py says that they have the same cause.
-        If no stand-ins make them agree, but Jinja2 then stops with an error where swift-jinja goes on,
-        jr["relaxed_error"] is that error.  The output before it must be how swift-jinja's output starts.
         """
         if cls not in ("a", "b", "c"):
             return jr
@@ -157,12 +155,7 @@ class Oracle:
                 if rest and agrees(rest):
                     names = rest
             return {**jr, "standins": ([oracle.STANDIN_FOLDING] if folding else []) + list(names)}
-        if time.monotonic() > deadline:
-            return jr
-        relaxed = render(every)
-        if relaxed.get("ok") or not sr.get("ok") or not sr["output"].startswith(relaxed.get("partial", "")):
-            return jr
-        return {**jr, "relaxed_error": relaxed["error"]}
+        return jr
 
     def labeled(self, case):
         """Run a case, and also return its known.py label, or None if its cause isn't known."""

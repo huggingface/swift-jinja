@@ -51,12 +51,18 @@ More stand-ins describe where swift-jinja accepts a template that Jinja2 rejects
   unique     the unique filter takes lists and dictionaries
   round      the round filter ignores a precision that isn't an integer, such as `1.5|round('ceil')`
   test-keywords    a test after `is` ignores its keyword arguments
-  loopctl-outside  `break` or `continue` outside a loop is an error only when it runs
+  filter-value     a filter gives an empty result, or the value itself, for a value of a type that it can't take
+  filter-argument  a filter uses its default for an argument of a type that it can't take
+  ns-attr          `set x.attr` does nothing if `x` isn't a namespace
+  unused-caller    a `call` block can call a macro that doesn't use `caller`
+  loopctl-outside  `break` or `continue` outside a loop is an error only when it runs,
+                   and in a macro it ends the loop or the iteration that calls the macro
   condexpr-in-tag  `{% if a if b %}` is valid without parentheses
 """
 
 import collections.abc
 import contextlib
+import inspect
 import json
 import re
 
@@ -173,12 +179,6 @@ class Undefined(jinja2.ChainableUndefined):
         # ChainableUndefined has this method, so it would pass the `escaped` test.
         raise AttributeError("__html__")
 
-    # An inline if without an else gives Jinja2's own Undefined, which must equal this one.
-    def __eq__(self, other):
-        return isinstance(other, runtime.Undefined)
-
-    __hash__ = runtime.Undefined.__hash__
-
 
 class Converter:
     """Replaces values of the named types, also inside lists and dictionaries."""
@@ -272,12 +272,79 @@ def sameas(value, other):
     return value is other or not isinstance(value, runtime.Undefined) and same_contents(value, other)
 
 
+def no_items(value):
+    others = (jinja2.utils.Namespace, jinja2.utils.Cycler, jinja2.utils.Joiner)
+    return not hasattr(value, "__iter__") and not isinstance(value, others)
+
+
+def no_mapping(value):
+    return no_items(value) or isinstance(value, (str, list, tuple, range, runtime.Undefined))
+
+
+def no_string(value):
+    return not isinstance(value, str)
+
+
+def no_number(value):
+    return not isinstance(value, (int, float))
+
+
+# What a filter gives for a value that it can't take: (whether it can't, a function of the environment and the value).
+FILTER_VALUES = {
+    **dict.fromkeys(("list", "sort", "groupby", "slice", "batch", "unique", "map",
+                     "select", "reject", "selectattr", "rejectattr"), (no_items, lambda env, value: [])),
+    **dict.fromkeys(("max", "min", "random"), (no_items, lambda env, value: env.undefined())),
+    "sum": (no_items, lambda env, value: 0),
+    "dictsort": (no_mapping, lambda env, value: []),
+    "xmlattr": (no_mapping, lambda env, value: ""),
+    "indent": (no_string, lambda env, value: ""),
+    "wordwrap": (no_string, lambda env, value: ""),
+    "round": (no_number, lambda env, value: value),
+}
+
+# The types that a filter takes for an argument, and the default that it uses for any other type.
+FILTER_ARGUMENTS = {
+    "truncate": {"end": ((str,), "...")},
+    "indent": {"width": ((int, str), 4)},
+    "wordwrap": {"width": ((int,), 79), "wrapstring": ((str,), None)},
+    "urlize": {"rel": ((str,), None), "target": ((str,), None)},
+}
+
+
+def with_filter_value(name, function, env):
+    refuses, result = FILTER_VALUES[name]
+    # A filter can take the context, the environment, or the evaluation context before the value.
+    index = 1 if hasattr(function, "jinja_pass_arg") else 0
+
+    def filter(*args, **kwargs):
+        value = args[index]
+        return result(env, value) if refuses(value) else function(*args, **kwargs)
+
+    filter.__dict__.update(getattr(function, "__dict__", {}))
+    return filter
+
+
+def with_filter_arguments(name, function, signature):
+    def filter(*args, **kwargs):
+        try:
+            bound = signature.bind(*args, **kwargs)
+        except TypeError:
+            return function(*args, **kwargs)
+        for argument, (types, default) in FILTER_ARGUMENTS[name].items():
+            if argument in bound.arguments and type(bound.arguments[argument]) not in types:
+                bound.arguments[argument] = default
+        return function(*bound.args, **bound.kwargs)
+
+    filter.__dict__.update(getattr(function, "__dict__", {}))
+    return filter
+
+
 def lenient(test):
     """A test that is false where Jinja2 raises an error for the type of a value."""
     def result(*args, **kwargs):
         try:
             return test(*args, **kwargs)
-        except (TypeError, ValueError) as error:
+        except (TypeError, ValueError, jinja2.UndefinedError) as error:
             # A wrong number or name of arguments isn't a wrong value.
             if re.search(r"\(\) (got|missing|takes) ", str(error)):
                 raise
@@ -285,6 +352,14 @@ def lenient(test):
 
     result.__dict__.update(getattr(test, "__dict__", {}))
     return result
+
+
+class Break(Exception):
+    """`break` outside a loop."""
+
+
+class Continue(Exception):
+    """`continue` outside a loop."""
 
 
 class Parser(parser.Parser):
@@ -307,6 +382,17 @@ def checking(name):
 class Generator(CodeGenerator):
     # Whether the current statement is in a loop of the same Python function.
     in_loop = False
+    # The body of the loop that is about to be visited.
+    loop_body = None
+
+    def writeline(self, x, node=None, extra=0):
+        if x == "cond_expr_undefined = Undefined" and "undefined" in self.environment.standins:
+            x = "cond_expr_undefined = undefined"
+        super().writeline(x, node, extra)
+
+    def visit_For(self, node, frame):
+        self.loop_body = node.body
+        super().visit_For(node, frame)
 
     @contextlib.contextmanager
     def looping(self, in_loop):
@@ -316,7 +402,17 @@ class Generator(CodeGenerator):
 
     def blockvisit(self, body, frame):
         with self.looping(self.in_loop or frame.loop_frame):
+            if body is not self.loop_body or "loopctl-outside" not in self.environment.standins:
+                return super().blockvisit(body, frame)
+            self.writeline("try:")
+            self.indent()
             super().blockvisit(body, frame)
+            self.outdent()
+            for statement in ("break", "continue"):
+                self.writeline(f"except environment.standin_{statement}:")
+                self.indent()
+                self.writeline(statement)
+                self.outdent()
 
     def macro_body(self, node, frame):
         with self.looping(False):
@@ -326,13 +422,21 @@ class Generator(CodeGenerator):
         if self.in_loop or "loopctl-outside" not in self.environment.standins:
             super().visit_Break(node, frame)
         else:
-            self.writeline("raise RuntimeError('break outside a loop')", node)
+            self.writeline("raise environment.standin_break", node)
 
     def visit_Continue(self, node, frame):
         if self.in_loop or "loopctl-outside" not in self.environment.standins:
             super().visit_Continue(node, frame)
         else:
-            self.writeline("raise RuntimeError('continue outside a loop')", node)
+            self.writeline("raise environment.standin_continue", node)
+
+    def visit_Assign(self, node, frame):
+        if "ns-attr" not in self.environment.standins or not isinstance(node.target, nodes.NSRef):
+            return super().visit_Assign(node, frame)
+        self.newline(node)
+        self.write(f"environment.standin_set({frame.symbols.ref(node.target.name)}, {node.target.attr!r}, ")
+        self.visit(node.node, frame)
+        self.write(")")
 
     def visit_Test(self, node, frame):
         if "test-keywords" in self.environment.standins:
@@ -421,6 +525,15 @@ def _context_class(base, convert):
     return Context
 
 
+def set_attribute(value, name, item):
+    """`set value.name = item` as swift-jinja runs it."""
+    if isinstance(value, jinja2.utils.Namespace):
+        value[name] = item
+    elif isinstance(value, dict):
+        # swift-jinja changes the dictionary, which Jinja2 has no way to show.
+        raise jinja2.TemplateRuntimeError("cannot assign attribute on a dictionary")
+
+
 def _loop_repr(loop):
     names = ("index", "index0", "first", "last", "length", "revindex", "revindex0", "previtem", "nextitem")
     return repr({**{name: getattr(loop, name) for name in names}, "cycle": Function(loop.cycle)})
@@ -445,6 +558,8 @@ def install(env, names):
         standin_add = staticmethod(lambda left, right: check(add(left, right)))
         standin_mul = staticmethod(lambda left, right: check(repeated(left, right)))
         standin_in = staticmethod(contains)
+        standin_set = staticmethod(set_attribute)
+        standin_break, standin_continue = Break, Continue
         standin_tuple = Tuple
         standin_pow = staticmethod(lambda left, right: check(power(left, right)))
 
@@ -494,6 +609,10 @@ def install(env, names):
         new.filters["items"] = lambda value: items(value) if isinstance(value, (dict, runtime.Undefined)) else []
     if "unique" in names:
         new.filters["unique"] = converted(unique)
+    if "filter-argument" in names:
+        for name in FILTER_ARGUMENTS:
+            signature = inspect.signature(env.filters[name])
+            new.filters[name] = with_filter_arguments(name, new.filters[name], signature)
     if "round" in names:
         new.filters["round"] = converted(round_filter)
     if "bigint" in names:
@@ -520,6 +639,9 @@ def install(env, names):
 
         urlize.__dict__.update(link.__dict__)
         new.filters["urlize"] = urlize
+    if "filter-value" in names:
+        for name in FILTER_VALUES:
+            new.filters[name] = with_filter_value(name, new.filters[name], new)
     new.globals.update(env.globals)
     new.tests = dict(env.tests)
     if "identity" in names:
@@ -527,7 +649,8 @@ def install(env, names):
     if "in" in names:
         new.tests["in"] = contains
     if "test" in names:
-        new.tests = {name: lenient(test) for name, test in new.tests.items()}
+        # `in` raises an error for a value that isn't a container.
+        new.tests = {name: test if name == "in" else lenient(test) for name, test in new.tests.items()}
     if "callable" in names:
         new.globals = {name: Function(value) if callable(value) else value for name, value in new.globals.items()}
     return new
@@ -535,13 +658,22 @@ def install(env, names):
 
 @contextlib.contextmanager
 def printing(names):
-    """Print `loop`, `caller`, and undefined values as swift-jinja does while a case renders."""
-    loop_repr, macro_repr = runtime.LoopContext.__repr__, runtime.Macro.__repr__
+    """Print `loop` and `caller`, and call macros, as swift-jinja does while a case renders."""
+    loop_repr, macro_repr, macro_call = runtime.LoopContext.__repr__, runtime.Macro.__repr__, runtime.Macro.__call__
     if "loop" in names:
         runtime.LoopContext.__repr__ = _loop_repr
     if "callable" in names:
         runtime.Macro.__repr__ = lambda macro: "[Function]" if macro.name is None else macro_repr(macro)
+    if "unused-caller" in names:
+        def call(macro, *args, **kwargs):
+            if not macro.caller and not macro.catch_kwargs and "caller" not in macro.arguments:
+                kwargs.pop("caller", None)
+            return macro_call(macro, *args, **kwargs)
+
+        call.__dict__.update(macro_call.__dict__)
+        runtime.Macro.__call__ = call
     try:
         yield
     finally:
         runtime.LoopContext.__repr__, runtime.Macro.__repr__ = loop_repr, macro_repr
+        runtime.Macro.__call__ = macro_call

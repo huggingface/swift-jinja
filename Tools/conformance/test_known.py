@@ -26,11 +26,6 @@ class LabelTests(unittest.TestCase):
                                      {"ok": False, "error": 'JinjaError: runtime("Unrelated failure")'}))
         self.assertIsNone(self.label("b", {"ok": True, "output": "2"},
                                      {"ok": False, "error": 'JinjaError: runtime("Integer overflow in 1 + 1")'}))
-        self.assertIsNone(self.label("c", {"ok": False, "error": "KeyError: 'a'", "relaxed_error": "KeyError: 'a'"},
-                                     {"ok": True, "output": ""}))
-
-    def test_a_lenient_template_with_another_result_is_unlabeled(self):
-        # Jinja2 renders the template with every stand-in, but its output still differs.
         self.assertIsNone(self.label("c", {"ok": False, "error": "UndefinedError: 'a' is undefined"},
                                      {"ok": True, "output": "1"}))
 
@@ -82,7 +77,7 @@ class RenderedLabelTests(unittest.TestCase):
             ("{% for k, v in [{'a': 1}]|groupby('a') %}{{ (k, v) }}{% endfor %}", "tuple"),
             ("{{ ([{'a': 1}]|groupby('a'))[0][1][0] }}{{ () }}", "tuple"),
             ("{{ x is sameas y }}", "identity"),
-            ("{% if (d|items)[0] %}{{ 1|list }}{% endif %}", "branch+filter-value"),
+            ("{% if (d|items)[0] %}{{ 1|list }}{% endif %}", "generator+filter-value"),
             ("{{ (1, range(2)) }}", "tuple+range"),
         ]:
             self.assertLabel(template, ("a", label), {"d": {"a": 1}, "x": [], "y": []})
@@ -137,17 +132,23 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ [1] in {} }}", "in"),
             ("{{ 1 in 'a' == false }}", "in"),
             ("{{ 1|items|list }}", "items"),
-            ("{% set x = {} %}{% set x.a = 1 %}", "ns-attr"),
+            ("{% set x = 5 %}{% set x.a = 1 %}{{ x }}", "ns-attr"),
+            ("{% set missing.a = 1 %}{{ missing }}", "ns-attr"),
             ("{% if false %}{% break %}{% endif %}", "loopctl-outside"),
             ("{% if 1 if 2 %}{% endif %}", "condexpr-in-tag"),
             ("{{ missing|int }}", "undefined"),
-            ("{{ missing|xmlattr }}", "undefined-use"),
+            ("{{ missing|xmlattr }}", "filter-value"),
             ("{{ 1 is gt 'a' }}", "test"),
             ("{{ [] is even }}", "test"),
+            ("{{ missing is lt 1 }}", "test"),
+            ("{{ (1 if false)|int }}", "undefined"),
             ("{{ 'a%C' is odd }}", "test"),
             ("{{ [{}]|unique|list }}", "unique"),
             ("{{ 1|list }}", "filter-value"),
             ("{{ 1|xmlattr }}", "filter-value"),
+            ("{{ ''|dictsort }}{{ 1|indent }}{{ [1]|wordwrap(5) }}{{ 1|unique }}{{ none|sum }}{{ none|max }}", "filter-value"),
+            ("{{ missing|round(1) }}{{ 'a'|round(1, 'ceil') }}{{ 1|select('odd') }}{{ 1|map('upper') }}", "filter-value"),
+            ("{{ 'a\nb'|indent(1.5) }}{{ 'a b'|wordwrap('x') }}", "filter-argument"),
             ("{{ 1.5|round('ceil') }}", "round"),
             ("{{ missing|attr('role') }}", "undefined"),
             ("{{ 1 is sameas(1, other=0) }}", "test-keywords"),
@@ -155,6 +156,8 @@ class RenderedLabelTests(unittest.TestCase):
             ("{% for x in [1] %}{{ x }}{% else %}{% break %}{% endfor %}", "loopctl-outside"),
             ("{% if 1 if 0 else 1 %}a{% elif 1 if 1 %}b{% endif %}", "condexpr-in-tag"),
             ("{% macro m() %}{% endmacro %}{% call m() %}{% endcall %}", "unused-caller"),
+            ("{% macro m() %}{% break %}{% endmacro %}{% for x in [1, 2] %}{{ x }}{{ m() }}{% endfor %}", "loopctl-outside"),
+            ("{% macro m() %}{% continue %}{% endmacro %}{% for x in [1, 2] %}{{ x }}{{ m() }}a{% endfor %}", "loopctl-outside"),
         ]:
             self.assertLabel(template, ("c", label))
 
@@ -198,16 +201,16 @@ class RenderedLabelTests(unittest.TestCase):
     def test_fractions(self):
         context = {"s": "http://a.com"}
         self.assertLabel("{{ s|urlize(50.5) }}", ("b", "fraction"), context)
-        self.assertLabel("{{ s|truncate(end=1.5) }}", ("c", "fraction"), context)
-        self.assertLabel("{{ s|urlize(rel=1.5) }}", ("c", "fraction"), context)
+        self.assertLabel("{{ s|truncate(end=1.5) }}", ("c", "filter-argument"), context)
+        self.assertLabel("{{ s|urlize(rel=1.5) }}", ("c", "filter-argument"), context)
         # Both engines refuse to cut a string at a fraction.
         self.assertLabel("{{ s|truncate(5.5) }}{{ s|urlize(5.5) }}", ("d", None), context)
 
     def test_a_label_does_not_depend_on_an_earlier_case(self):
         case = {"template": "{{ s|random }}{{ missing|xmlattr }}", "context": {"s": "a" * 9}, "mode": "default", "options": {}}
-        self.assertEqual([self.engines.labeled(case)[3] for _ in range(3)], ["undefined-use"] * 3)
-        case["context"]["s"] = [*range(1000)]
-        self.assertEqual(len({self.engines.j.render(case)["partial"] for _ in range(5)}), 1)
+        self.assertEqual([self.engines.labeled(case)[3] for _ in range(3)], ["filter-value"] * 3)
+        case = {**case, "template": "{{ s|random }}", "context": {"s": [*range(1000)]}}
+        self.assertEqual(len({self.engines.j.render(case)["output"] for _ in range(5)}), 1)
 
     def test_some_stand_ins_explain_a_case_that_all_of_them_do_not(self):
         for template, label in [
@@ -238,10 +241,17 @@ class RenderedLabelTests(unittest.TestCase):
         error = RuntimeError
         for template, wrong, right in [
             # A wrong output before the error that Jinja2 raises.
-            ("{{ 1 / 2 }}{{ missing|xmlattr }}", "0.0", "undefined-use"),
+            ("{{ 1 / 2 }}{{ missing|xmlattr }}", "0.0", "filter-value"),
             ("{{ 1 / 2 }}{{ 1|list }}", "0.0[]", "filter-value"),
-            ("{{ (1,) }}{{ 1 / 2 }}{{ 1|list }}", "[1]0.0[]", "filter-value"),
-            ("{% if (d|items)[0] %}{{ 1 / 2 }}{{ 1|list }}{% endif %}", "0.0[]", "branch+filter-value"),
+            ("{{ (1,) }}{{ 1 / 2 }}{{ 1|list }}", "[1]0.0[]", "tuple+filter-value"),
+            ("{% if (d|items)[0] %}{{ 1 / 2 }}{{ 1|list }}{% endif %}", "0.0[]", "generator+filter-value"),
+            # A wrong output after it.
+            ("{{ 1|list }}{{ 'cat'|upper }}", "[]CAT!", "filter-value"),
+            ("{{ 'cat'|upper }}{{ 1|list }}", "CAT![]", "filter-value"),
+            ("{{ missing|dictsort }}{{ 1 / 2 }}", "[]0.0", "filter-value"),
+            ("{% set missing.a = 1 %}{{ 1 / 2 }}", "0.0", "ns-attr"),
+            ("{% macro m() %}{{ 1 / 2 }}{% endmacro %}{% call m() %}{% endcall %}", "0.0", "unused-caller"),
+            ("{{ missing is odd }}{{ 1 / 2 }}", "False0.0", "test"),
             # A wrong error, where Jinja2 also fails with a stand-in.
             ("{{ 1 / 0.5 }}{{ 5[1:] }}", error("Division by zero"), "folding"),
             ("{{ 1 + 1 }}", error("Integer overflow in 1 + 1"), None),

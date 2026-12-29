@@ -184,13 +184,14 @@ so a case that differs is rendered again in Jinja2
 with stand-ins for these types ([`standins.py`](standins.py)).
 If Jinja2 then gives swift-jinja's result, the missing types are the cause,
 and the label names the ones that the case needs, such as `tuple+range`.
-If both engines fail, `known.py` must list their two errors as one cause.
-Other stand-ins describe templates that only swift-jinja accepts.
+Other stand-ins describe templates that only swift-jinja accepts,
+such as `1|list`, and give swift-jinja's result for them.
+No label rests only on an error of Jinja2.
 
-Some labels prove less, such as `undefined-use` and `filter-value`:
-Jinja2 stops with an error that `known.py` lists, and swift-jinja goes on.
-The output before the error must agree, but nothing checks the output after it.
-Output that a macro or a `{% set %}` block collects before the error isn't checked either.
+If both engines fail, `known.py` must list their two errors as one cause.
+A label can't tell two faults with the same category of error apart,
+such as a false overflow before a genuine one.
+An error doesn't show the output before it, so nothing checks that output either.
 
 The job fails if swift-jinja crashes or hangs on a case,
 or if a differing case has no label.

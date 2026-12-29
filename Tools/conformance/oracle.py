@@ -38,6 +38,7 @@ STANDIN_TYPES = ("tuple", "range", "view", "generator", "markup", "callable", "l
                  "key-undefined", "key-none", "key-fraction", "key-function", "key-number", "key-tuple", "key-object")
 STANDIN_FOLDING = "folding"
 STANDIN_LENIENCIES = ("undefined", "str-add", "in", "test", "items", "unique", "round", "test-keywords",
+                      "filter-value", "filter-argument", "ns-attr", "unused-caller",
                       "loopctl-outside", "condexpr-in-tag")
 
 

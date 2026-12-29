@@ -107,22 +107,17 @@ def make_env(case):
 
 
 def render(case):
-    """Render one case and return {"ok": True, "output": ...} or {"ok": False, "error": ...}.
-
-    If an error stops the template, "partial" is the output before it.
-    """
+    """Render one case and return {"ok": True, "output": ...} or {"ok": False, "error": ...}."""
     # Without this, the random filter gives a case another result each time.
     random.seed(0)
-    parts = []
     try:
         env = make_env(case)
         tmpl = env.from_string(case["template"])
         with standins.printing(case.get("standins") or ()):
-            for part in tmpl.generate(**standins.context(case.get("context", {}), case.get("standins") or ())):
-                parts.append(part)
-        return {"ok": True, "output": "".join(parts)}
+            output = tmpl.render(**standins.context(case.get("context", {}), case.get("standins") or ()))
+        return {"ok": True, "output": output}
     except Exception as exc:  # noqa: BLE001 - every failure is a result
-        return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "partial": "".join(parts)}
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
 def main():
