@@ -5,9 +5,11 @@ Most of these render each template with Jinja2 and swift-jinja, so build jinja-r
   uv run Tools/conformance/test_known.py
 """
 
+import re
 import unittest
 import unittest.mock
 
+import errors
 import fuzz
 import known
 import oracle
@@ -198,10 +200,55 @@ class RenderedLabelTests(unittest.TestCase):
             "{% if (d|items)[0] %}{{ 1() }}{% endif %}",
             "{% if (d|items)[0] %}{{ 1|first }}{% endif %}",
             "{% if (d|items)[0] %}{{ 1|length }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 'a'|sum }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1 - missing }}{% endif %}",
+            "{% if (d|items)[0] %}{{ [missing] < [1] }}{% endif %}",
+            "{% if (d|items)[0] %}{{ missing[1:] }}{% endif %}",
+            "{% if (d|items)[0] %}{{ [d]|map(attribute='b.c')|list }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1 is eq(1, 2) }}{% endif %}",
+            "{% if (d|items)[0] %}{{ '%d'|format('a') }}{% endif %}",
+            "{% if (d|items)[0] %}{{ [1]|slice(0)|list }}{% endif %}",
         ]:
             self.assertLabel(template, ("b", "generator"), {"d": {"a": 1}})
         for mode in ("default", "transformers"):
             self.assertLabel("{% if ''|items %}{% elif ''[0]() %}{% endif %}", ("b", "undefined+items"), mode=mode)
+
+    def test_every_error_of_swift_jinja(self):
+        messages = []
+        groups = [tuple(oracle.STANDIN_TYPES), tuple(oracle.STANDIN_TYPES + oracle.STANDIN_LENIENCIES)]
+        for mode, templates in (("default", errors.TEMPLATES), ("transformers", errors.TRANSFORMERS_TEMPLATES)):
+            for template in templates.strip().split("\n"):
+                case = {"template": template, "context": errors.CONTEXT, "mode": mode, "options": {}}
+                with self.subTest(template=template):
+                    swift = self.engines.s.render(case)
+                    self.assertFalse(swift["ok"], swift)
+                    messages.append(errors.unescaped(swift["error"]))
+                    results = [self.engines.j.render({**case, "standins": names}) for names in groups]
+                    self.assertTrue(any(errors.same_cause(jinja.get("error", ""), swift["error"]) for jinja in results),
+                                    (results, swift))
+        # Each message in the Swift sources, whose interpolations can be any text.
+        interpolation = r"\\\((?:[^()]|\([^()]*\))*\)"
+        sources = "".join(path.read_text() for path in (oracle.ROOT / "Sources" / "Jinja").glob("*.swift"))
+        found = set(re.findall(rf'JinjaError\.runtime\(\s*"((?:[^"\\]|{interpolation}|\\.)*)"', sources))
+        self.assertGreater(len(found), 100)
+        for message in found - errors.WITHOUT_TEMPLATE:
+            pattern = ".*".join(re.escape(errors.unescaped(part)) for part in re.split(interpolation, message))
+            self.assertTrue(any(re.search(pattern, text, re.S) for text in messages),
+                            f"errors.py has no template for {message!r}")
+
+    def test_different_errors_have_different_causes(self):
+        for jinja, swift in [
+            ("TypeError: 'int' object is not iterable", "Cannot call non-function value"),
+            ("TypeError: str.lower() takes no arguments (1 given)", "Cannot call non-function value"),
+            ("TypeError: unsupported operand type(s) for +: 'int' and 'str'", "Integer overflow in 1 + 1"),
+            ("TypeError: unsupported operand type(s) for /: 'int' and 'str'", "Division by zero"),
+            ("UndefinedError: 'a' is undefined", "Cannot add values of different types (1 and 2)"),
+            ("ZeroDivisionError: division by zero", "Integer overflow in 1 + 1"),
+            ("KeyError: 'a'", ""),
+        ]:
+            self.assertFalse(errors.same_cause(jinja, f'JinjaError: runtime("{swift}")'), (jinja, swift))
+        self.assertTrue(errors.same_cause("TemplateError: a", 'TemplateException: TemplateException(message: Optional("a"))'))
+        self.assertFalse(errors.same_cause("TemplateError: b", 'TemplateException: TemplateException(message: Optional("a"))'))
 
     def test_a_value_that_both_engines_refuse(self):
         # A stand-in must not accept more than swift-jinja does.
@@ -281,6 +328,8 @@ class RenderedLabelTests(unittest.TestCase):
             # A wrong error, where Jinja2 also fails with a stand-in.
             ("{{ 1 / 0.5 }}{{ 5[1:] }}", error("Division by zero"), "folding"),
             ("{{ 1 + 1 }}", error("Integer overflow in 1 + 1"), None),
+            ("{{ 1 - 1 }}", error("Cannot subtract non-numeric values (1 and 1)"), None),
+            ("{% if (d|items)[0] %}{{ 1 - missing }}{% endif %}", error("Cannot subtract non-numeric values (1 and 2)"), "generator"),
             ("{% if (d|items)[0] %}{{ 1|first }}{% endif %}", error("Cannot call non-function value"), "generator"),
             ("{{ [1] * 2 }}", error("Repeating a value 2 times exceeds the limit"), None),
             ("{{ {1: 2} }}", error("Object key can't be an array"), None),

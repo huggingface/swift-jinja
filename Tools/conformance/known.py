@@ -5,7 +5,7 @@ label() returns the cause of a difference that swift-jinja accepts, or None.
 
 A label is a claim that can be checked, not a guess from the template:
 a stand-in is the cause if Jinja2 gives swift-jinja's result with it, which is the same output,
-or an error with the same cause (SAME_ERRORS).  fuzz.py renders the case again
+or an error with the same cause (errors.py).  fuzz.py renders the case again
 with the stand-ins in standins.py, and records the ones that it needs in the Jinja2 result.
 
 To accept a new difference, add a stand-in that gives swift-jinja's exact result.
@@ -77,37 +77,6 @@ assert set(STANDINS) == {*oracle.STANDIN_TYPES, oracle.STANDIN_FOLDING, *oracle.
 
 # The label of a case if the search for its cause stopped before it had an answer.
 UNFINISHED = "unfinished-search"
-
-# Errors of both engines that have the same cause: (pattern of Jinja2's error, pattern of swift-jinja's error).
-# Jinja2 raises its error with a stand-in.  Any other pair of errors is a difference,
-# unless the two messages are the same.
-SAME_ERRORS = [
-    (r"OverflowError: an integer is outside the range of Int",
-     r'JinjaError: runtime\("(Cannot convert \S+ to an integer|Integer overflow in )'
-     r"|JinjaError: parser\(\"Integer literal .* is too large"),
-    (r"MemoryError: a repeated value is too large", r'JinjaError: runtime\("Repeating a (string|value) \d+ times'),
-    (r"TypeError: a tuple can't be a key", r'JinjaError: runtime\("Object key can\\*\'t be an array'),
-    (r"TypeError: an object can't be a key", r'JinjaError: runtime\("Object key can\\*\'t be an object'),
-    (r"TypeError: ('\w+' object is not subscriptable|slice indices must be integers)|KeyError: slice\(",
-     r'JinjaError: runtime\("Slice (requires|bounds)'),
-    (r"TypeError: a fraction can't limit a link", r'JinjaError: runtime\("urlize filter requires an integer'),
-    (r"TypeError: object of type '\w+' has no len\(\)", r'JinjaError: runtime\("length filter requires'),
-    (r"TypeError: '[<>]=?' not supported between instances of",
-     r'JinjaError: runtime\("Cannot compare values of different types'),
-    (r"TypeError: '\w+' object is not callable", r'JinjaError: runtime\("Cannot call non-function value'),
-    (r"TypeError: '\w+' object is not iterable", r'JinjaError: runtime\("\w+ filter requires an iterable value'),
-    (r"TypeError: argument of type '\w+' is not iterable", r'JinjaError: runtime\("\\*\'in\\*\' operator requires iterable'),
-]
-
-
-def same_cause(jinja_error, swift_error):
-    """Whether an error of Jinja2 and an error of swift-jinja are known to have the same cause."""
-    # Many messages are Python's own, such as "expected length >= 3, got 0".
-    message = re.fullmatch(r'JinjaError: \w+\("(.*)"\)', swift_error, re.S)
-    if message and re.sub(r"\\(.)", r"\1", message[1]) == jinja_error.partition(": ")[2]:
-        return True
-    return any(re.match(jinja, jinja_error) and re.match(swift, swift_error) for jinja, swift in SAME_ERRORS)
-
 
 def label(case, jr, sr, cls):
     """The cause of a difference, or None if it isn't known."""

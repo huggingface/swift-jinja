@@ -188,7 +188,9 @@ Other stand-ins describe templates that only swift-jinja accepts,
 such as `1|list`, and give swift-jinja's result for them.
 No label rests only on an error of Jinja2.
 
-If both engines fail, `known.py` must list their two errors as one cause.
+If both engines fail, [`errors.py`](errors.py) must list their two errors as one cause.
+It has a template for each error that swift-jinja throws,
+and `test_known.py` fails if the Swift sources throw an error without one.
 A label can't tell two faults with the same category of error apart,
 such as a false overflow before a genuine one.
 An error doesn't show the output before it, so nothing checks that output either.
@@ -212,6 +214,7 @@ and every crash or hang (`crashes.jsonl`).
 | File | Purpose |
 | --- | --- |
 | [`fuzz.py`](fuzz.py) | Runs the generator, compares results, minimizes differences, and checks a run. |
+| [`errors.py`](errors.py) | Pairs the errors of both engines that have the same cause. |
 | [`gen.py`](gen.py) | Generates templates and contexts from a seed. |
 | [`reduce.py`](reduce.py) | Minimizes a differing case while its kind of difference and its label stay the same. |
 | [`standins.py`](standins.py) | Replaces the Python types that swift-jinja doesn't have in Jinja2. |
@@ -234,9 +237,8 @@ and the seed in a reproducer are enough to investigate a failure.
 `fuzz.py one` also prints the label.
 
 Fix a new difference if you can.
-To accept one, add a stand-in to `standins.py`.
-If a stand-in isn't practical and only swift-jinja renders the template,
-add an error pattern to `known.py`.
+To accept one, add a stand-in to `standins.py` that gives swift-jinja's exact result.
+If both engines fail for the same reason, add the pair of errors to `errors.py`.
 Then add an example to `test_known.py`,
 and a wrong result for a similar template that must stay without a label.
 Don't label a case by its template alone, because that hides other differences.

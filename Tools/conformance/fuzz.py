@@ -51,6 +51,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import errors  # noqa: E402
 import gen  # noqa: E402
 import known  # noqa: E402
 import oracle  # noqa: E402
@@ -126,7 +127,7 @@ class Oracle:
     def explain(self, case, jr, sr, cls):
         """Record in jr["standins"] the stand-ins that make Jinja2 agree with swift-jinja.
 
-        See standins.py.  Two errors agree only if known.py says that they have the same cause.
+        See standins.py.  Two errors agree only if errors.py says that they have the same cause.
         jr["unfinished"] says why the search stopped before it had an answer.
         """
         if cls not in ("a", "b", "c"):
@@ -156,7 +157,7 @@ class Oracle:
                     raise Unfinished("Jinja2 is too slow")
             result = renders[names]
             both = classify(result, sr)
-            return both == "match" or both == "d" and known.same_cause(result["error"], sr["error"])
+            return both == "match" or both == "d" and errors.same_cause(result["error"], sr["error"])
 
         if agrees((oracle.STANDIN_FOLDING,)):
             return (oracle.STANDIN_FOLDING,)
