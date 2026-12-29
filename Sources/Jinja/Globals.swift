@@ -224,7 +224,7 @@ public enum Globals: Sendable {
 
     /// Keyword arguments in the order of the call, as in Python,
     /// or sorted by name if the function wasn't called from a template.
-    private static func inCallOrder(
+    static func inCallOrder(
         _ kwargs: [String: Value],
         _ env: Environment
     ) -> [(key: String, value: Value)] {

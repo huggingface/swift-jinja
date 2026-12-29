@@ -357,6 +357,13 @@ enum Interpreter {
                 return leftValue.isTruthy ? leftValue : try evaluateExpression(right, env: env)
             default:
                 let rightValue = try evaluateExpression(right, env: env)
+                // A tuple holds a value for each conversion of a format string.
+                // A variable can't, because a tuple becomes an array.
+                if op == .modulo, case let .string(format) = leftValue, case .tuple = right,
+                    case let .array(values) = rightValue
+                {
+                    return .string(try pythonPercentFormat(string: format, args: values))
+                }
                 return try evaluateBinaryValues(op, leftValue, rightValue)
             }
 
@@ -398,7 +405,9 @@ enum Interpreter {
             let operandValue = try evaluateExpression(operand, env: env)
             let argValues = try [operandValue] + args.map { try evaluateExpression($0, env: env) }
             let kwargValues = try evaluateKeywordArguments(kwargs, env: env)
-            return try evaluateFilter(filterName, argValues, kwargs: kwargValues, env: env)
+            return try withKeywordNames(kwargs.keys, in: env) {
+                try evaluateFilter(filterName, argValues, kwargs: kwargValues, env: env)
+            }
 
         case let .test(operand, testName, args, negated):
             let operandValue = try evaluateExpression(operand, env: env)
@@ -723,12 +732,11 @@ enum Interpreter {
         var buffer = ""
         try interpret(body, env: blockEnv, into: &buffer)
         return try filters.reduce(.string(buffer)) { value, filter in
-            try evaluateFilter(
-                filter.name,
-                [value] + filter.arguments.map { try evaluateExpression($0, env: blockEnv) },
-                kwargs: evaluateKeywordArguments(filter.keywordArguments, env: blockEnv),
-                env: blockEnv
-            )
+            let args = try [value] + filter.arguments.map { try evaluateExpression($0, env: blockEnv) }
+            let kwargs = try evaluateKeywordArguments(filter.keywordArguments, env: blockEnv)
+            return try withKeywordNames(filter.keywordArguments.keys, in: blockEnv) {
+                try evaluateFilter(filter.name, args, kwargs: kwargs, env: blockEnv)
+            }
         }
     }
 
@@ -752,10 +760,19 @@ enum Interpreter {
         keywordNames: some Collection<String>,
         env: Environment
     ) throws -> Value {
+        try withKeywordNames(keywordNames, in: env) { try function(arguments, keywordArguments, env) }
+    }
+
+    /// Evaluates a function or filter that can read the order of its keyword arguments.
+    private static func withKeywordNames<Result>(
+        _ names: some Collection<String>,
+        in env: Environment,
+        evaluate: () throws -> Result
+    ) rethrows -> Result {
         let outerNames = env.keywordNames
-        env.keywordNames = Array(keywordNames)
+        env.keywordNames = Array(names)
         defer { env.keywordNames = outerNames }
-        return try function(arguments, keywordArguments, env)
+        return try evaluate()
     }
 
     static func assign(target: Expression, value: Value, env: Environment) throws {

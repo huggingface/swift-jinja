@@ -2376,24 +2376,24 @@ struct FiltersTests {
         #expect(result == .string("Hello world, you are great"))
     }
 
-    @Test("format filter with unknown specifier")
-    func formatFilterUnknownSpecifier() throws {
+    @Test("format filter with an integer specifier")
+    func formatFilterWithIntegerSpecifier() throws {
         let result = try Filters.format(
             [.string("Value: %d"), .int(42)],
             kwargs: [:],
             env: env
         )
-        #expect(result == .string("Value: %d"))
+        #expect(result == .string("Value: 42"))
     }
 
-    @Test("format filter with trailing percent")
-    func formatFilterTrailingPercent() throws {
-        let result = try Filters.format(
-            [.string("100%"), .int(1)],
-            kwargs: [:],
-            env: env
-        )
-        #expect(result == .string("100%"))
+    @Test("format filter rejects an incomplete format and an extreme width")
+    func formatFilterInvalidFormat() throws {
+        #expect(throws: JinjaError.self) {
+            try Filters.format([.string("100%"), .int(1)], kwargs: [:], env: env)
+        }
+        #expect(throws: JinjaError.self) {
+            try Filters.format([.string("%*d"), .int(.min), .int(1)], kwargs: [:], env: env)
+        }
     }
 
     @Test("format filter with single arg returns input")

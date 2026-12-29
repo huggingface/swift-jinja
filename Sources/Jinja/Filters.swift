@@ -422,6 +422,8 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
+        try refuseKeywords(["context", "value"], in: kwargs)
+
         guard let value = args.first, let items = try iterableItems(value) else {
             return .array([])
         }
@@ -461,6 +463,14 @@ public enum Filters {
         throw JinjaError.runtime("map requires a filter argument")
     }
 
+    /// Throws if a keyword argument has the name of one of the filter's own parameters,
+    /// for a filter that accepts any other name.
+    private static func refuseKeywords(_ names: [String], in kwargs: [String: Value]) throws {
+        if let name = names.first(where: { kwargs[$0] != nil }) {
+            throw JinjaError.runtime("Got multiple values for argument '\(name)'")
+        }
+    }
+
     /// Keeps the items for which a test gives `keeping`, or whose truth is `keeping` without a test.
     ///
     /// The arguments after the test's name, positional and keyword, are the test's.
@@ -471,6 +481,8 @@ public enum Filters {
         byAttribute: Bool,
         keeping: Bool
     ) throws -> Value {
+        try refuseKeywords(["context", "value"], in: kwargs)
+
         // Jinja2 doesn't read the arguments when there is nothing to test.
         guard let value = args.first, let items = try iterableItems(value), !items.isEmpty else {
             return .array([])
@@ -733,46 +745,20 @@ public enum Filters {
         kwargs: [String: Value] = [:],
         env: Environment
     ) throws -> Value {
-        _ = try resolveCallArguments(
-            args: [],
-            kwargs: kwargs,
-            parameters: [],
-            defaults: [:]
-        )
+        try refuseKeywords(["value"], in: kwargs)
 
-        let formatString = softString(args.first)
         let formatArgs = Array(args.dropFirst())
-        guard !formatArgs.isEmpty else {
-            return .string(formatString)
+        guard formatArgs.isEmpty || kwargs.isEmpty else {
+            throw JinjaError.runtime("can't handle positional and keyword arguments at the same time")
         }
-
-        var result = ""
-        var formatIdx = formatString.startIndex
-        var argIdx = 0
-        while formatIdx < formatString.endIndex {
-            let char = formatString[formatIdx]
-            if char == "%", argIdx < formatArgs.count {
-                let nextIdx = formatString.index(after: formatIdx)
-                if nextIdx < formatString.endIndex {
-                    let specifier = formatString[nextIdx]
-                    if specifier == "s" {
-                        result += formatArgs[argIdx].description
-                        argIdx += 1
-                    } else {
-                        result.append("%")
-                        result.append(specifier)
-                    }
-                    formatIdx = formatString.index(after: nextIdx)
-                } else {
-                    result.append("%")
-                    formatIdx = nextIdx
-                }
-            } else {
-                result.append(char)
-                formatIdx = formatString.index(after: formatIdx)
-            }
+        // Keep the order of the call's keyword arguments, which `%s` can print.
+        let arguments = Globals.inCallOrder(kwargs, env).map { (ObjectKey.string($0.key), $0.value) }
+        let string = softString(args.first)
+        guard !arguments.isEmpty else {
+            return .string(try pythonPercentFormat(string: string, args: formatArgs))
         }
-        return .string(result)
+        let mapping = Value.object(OrderedDictionary(uniqueKeysWithValues: arguments))
+        return .string(try pythonPercentFormat(string: string, args: [mapping], mapping: mapping))
     }
 
     /// Wraps text to a specified width.
