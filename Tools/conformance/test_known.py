@@ -193,6 +193,8 @@ class RenderedLabelTests(unittest.TestCase):
             "{% if (d|items)[0] %}{{ 1|length }}{% endif %}",
         ]:
             self.assertLabel(template, ("b", "generator"), {"d": {"a": 1}})
+        for mode in ("default", "transformers"):
+            self.assertLabel("{% if ''|items %}{% elif ''[0]() %}{% endif %}", ("b", "undefined+items"), mode=mode)
 
     def test_the_limit_of_a_repeated_value(self):
         self.assertLabel("{{ ([1] * 9999999)|length }}", ("b", "limit"))

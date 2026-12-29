@@ -42,7 +42,8 @@ The compiler writes `'inf'|float` as the name `inf`, which isn't defined when th
 More stand-ins describe where swift-jinja accepts a template that Jinja2 rejects:
 
   undefined  an attribute or item of an undefined value is undefined, not an error,
-             and the int and float filters give their default for an undefined value
+             the int and float filters give their default for an undefined value,
+             and a call of one is an error of its type, as for a number
   str-add    `+` between a string and another value joins their strings
   in         `in` is false if the container can't hold the value,
              such as a number in a string, or a list in a dictionary
@@ -172,6 +173,10 @@ class Undefined(jinja2.ChainableUndefined):
 
     # The int and float filters give their default after a TypeError.
     __int__ = __float__ = _reject
+
+    def __call__(self, *args, **kwargs):
+        raise TypeError("'Undefined' object is not callable")
+
     __slots__ = ()
 
     @property
