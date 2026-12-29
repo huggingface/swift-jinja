@@ -257,17 +257,19 @@ def round_filter(value, precision=0, method="common"):
     return do_round(value, precision, method)
 
 
-def sameas(value, other, top=True):
-    """The sameas test for values without an identity, which compares their types and contents."""
-    if top and value is other:
-        return True
-    if isinstance(value, list) and isinstance(other, list):
-        return len(value) == len(other) and all(sameas(a, b, False) for a, b in zip(value, other))
+def same_contents(value, other):
+    """Whether two values have the same types and contents, in the same order."""
     if isinstance(value, dict) and isinstance(other, dict):
-        return sameas(list(value.items()), list(other.items()), False)
-    if isinstance(value, tuple) and isinstance(other, tuple):
-        return sameas(list(value), list(other), False)
-    return type(value) is type(other) and not (top and isinstance(value, runtime.Undefined)) and value == other
+        value, other = list(value.items()), list(other.items())
+    for sequence in (list, tuple):
+        if isinstance(value, sequence) and isinstance(other, sequence):
+            return len(value) == len(other) and all(map(same_contents, value, other))
+    return type(value) is type(other) and value == other
+
+
+def sameas(value, other):
+    """The sameas test for values without an identity, which compares their types and contents."""
+    return value is other or not isinstance(value, runtime.Undefined) and same_contents(value, other)
 
 
 def lenient(test):

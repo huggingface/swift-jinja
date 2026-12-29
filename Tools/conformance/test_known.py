@@ -252,6 +252,8 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ 1 + 1 }}{{ 9223372036854775807 + 1 }}", error("Unexpected value"), "bigint"),
             # A wrong output that a stand-in must not give.
             ("{{ [1] is sameas [true] }}", "True", None),
+            ("{{ 1 is sameas(1, false) }}", "True", None),
+            ("{{ 1 is sameas(true, false) }}", "False", None),
             ("{{ {'a': 1} is sameas {'a': true} }}", "True", None),
             ("{{ (1, 2) }}{{ 1 / 2 }}", "[1, 2]0.0", "tuple"),
             ("{{ missing.a }}{{ 1 / 2 }}", "0.0", "undefined"),
