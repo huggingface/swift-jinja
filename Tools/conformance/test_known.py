@@ -134,6 +134,7 @@ class RenderedLabelTests(unittest.TestCase):
             ("{{ missing.a.b }}", "undefined"),
             ("{{ [].a|int(3) }}", "undefined"),
             ("{{ 'a' + 1 }}", "str-add"),
+            ("{{ [1] + 'a' + 1 }}{{ 'a' ~ 1 + 1 }}", "str-add"),
             ("{{ 1 in 'a1' }}", "in"),
             ("{{ [1] in {} }}", "in"),
             ("{{ 1 in 'a' == false }}", "in"),
@@ -201,6 +202,14 @@ class RenderedLabelTests(unittest.TestCase):
             self.assertLabel(template, ("b", "generator"), {"d": {"a": 1}})
         for mode in ("default", "transformers"):
             self.assertLabel("{% if ''|items %}{% elif ''[0]() %}{% endif %}", ("b", "undefined+items"), mode=mode)
+
+    def test_a_value_that_both_engines_refuse(self):
+        # A stand-in must not accept more than swift-jinja does.
+        for template in ["{{ missing.a[1:] }}", "{{ [d]|map(attribute='b.c')|list }}", "{{ [d]|sort(attribute='b.c') }}",
+                         "{{ [1] ~ 0 + 1 }}"]:
+            jr = self.engines.j.render({"template": template, "context": {"d": {"a": 1}},
+                                        "standins": ["undefined", "str-add"]})
+            self.assertFalse(jr["ok"], (template, jr))
 
     def test_the_limit_of_a_repeated_value(self):
         self.assertLabel("{{ ([1] * 9999999)|length }}", ("b", "limit"))

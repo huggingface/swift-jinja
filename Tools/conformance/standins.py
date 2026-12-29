@@ -44,7 +44,8 @@ More stand-ins describe where swift-jinja accepts a template that Jinja2 rejects
   undefined  an attribute or item of an undefined value is undefined, not an error,
              the int and float filters give their default for an undefined value,
              and a call of one is an error of its type, as for a number
-  str-add    `+` between a string and another value joins their strings
+  str-add    `+` between a string and another value joins their strings,
+             but not if the string is `a ~ b` of two values that aren't strings
   in         `in` is false if the container can't hold the value,
              such as a number in a string, or a list in a dictionary
   test       a test is false for a value that it can't take, such as `'a' is odd`
@@ -68,9 +69,9 @@ import json
 import re
 
 import jinja2
-from jinja2 import nodes, parser, runtime
+from jinja2 import filters, nodes, parser, runtime
 from jinja2.compiler import CodeGenerator
-from jinja2.filters import _GroupTuple, do_round, ignore_case, make_attrgetter
+from jinja2.filters import _GroupTuple, do_round, ignore_case
 from markupsafe import Markup
 
 VIEWS = (collections.abc.ItemsView, collections.abc.KeysView, collections.abc.ValuesView)
@@ -177,6 +178,11 @@ class Undefined(jinja2.ChainableUndefined):
     def __call__(self, *args, **kwargs):
         raise TypeError("'Undefined' object is not callable")
 
+    def __getitem__(self, item):
+        if isinstance(item, slice):
+            raise TypeError("'Undefined' object is not subscriptable")
+        return self
+
     __slots__ = ()
 
     @property
@@ -233,6 +239,23 @@ def add(left, right):
     return left + right
 
 
+def join(operator, operands):
+    """A tree of `+` and `~` as swift-jinja evaluates it.
+
+    An operand is a value, and whether it joins two values that aren't strings, as `1 ~ 2` does.
+    `+` can add only a string to such a value.
+    """
+    (value, strict), *rest = operands
+    for other, other_strict in rest:
+        strings = isinstance(value, str), isinstance(other, str)
+        strict = strict or other_strict
+        if operator == "~":
+            value, strict = str(value) + str(other), strict or not any(strings)
+        else:
+            value = value + other if strict else add(value, other)
+    return value, strict
+
+
 def contains(value, container):
     """`in` as swift-jinja evaluates it."""
     try:
@@ -246,7 +269,7 @@ def contains(value, container):
 @jinja2.pass_environment
 def unique(environment, value, case_sensitive=False, attribute=None):
     """The unique filter, which finds equal items without their hashes."""
-    getter = make_attrgetter(environment, attribute, postprocess=None if case_sensitive else ignore_case)
+    getter = filters.make_attrgetter(environment, attribute, postprocess=None if case_sensitive else ignore_case)
     seen, items = [], []
     for item in value:
         key = getter(item)
@@ -275,6 +298,18 @@ def same_contents(value, other):
 def sameas(value, other):
     """The sameas test for values without an identity, which compares their types and contents."""
     return value is other or not isinstance(value, runtime.Undefined) and same_contents(value, other)
+
+
+class FilterItems:
+    """The environment for the attributes that a filter reads, which raises an error for an undefined value."""
+
+    def __init__(self, environment):
+        self.environment = environment
+
+    def getitem(self, value, argument):
+        if isinstance(value, runtime.Undefined):
+            raise jinja2.UndefinedError(f"Cannot read {argument} of an undefined value")
+        return self.environment.getitem(value, argument)
 
 
 def no_items(value):
@@ -351,7 +386,7 @@ def lenient(test):
             return test(*args, **kwargs)
         except (TypeError, ValueError, jinja2.UndefinedError) as error:
             # A wrong number or name of arguments isn't a wrong value.
-            if re.search(r"\(\) (got|missing|takes) ", str(error)):
+            if re.search(r"\(\) (got|missing|takes) |expected \d+ arguments", str(error)):
                 raise
             return False
 
@@ -514,11 +549,23 @@ class Generator(CodeGenerator):
     def visit_Add(self, node, frame):
         if "str-add" not in self.environment.standins:
             return checking("visit_Add")(self, node, frame)
-        self.write("environment.standin_add(")
-        self.visit(node.left, frame)
-        self.write(", ")
-        self.visit(node.right, frame)
-        self.write(")")
+        self.write("environment.standin_checked(")
+        self.write_join(node, frame)
+        self.write("[0])")
+
+    def write_join(self, node, frame):
+        """Write the arguments of a tree of `+` and `~`."""
+        operands = {nodes.Add: lambda: [node.left, node.right], nodes.Concat: lambda: node.nodes}.get(type(node))
+        if operands is None:
+            self.write("(")
+            self.visit(node, frame)
+            self.write(", False)")
+            return
+        self.write(f"environment.standin_join({'+' if type(node) is nodes.Add else '~'!r}, [")
+        for operand in operands():
+            self.write_join(operand, frame)
+            self.write(", ")
+        self.write("])")
 
 
 def _context_class(base, convert):
@@ -560,7 +607,7 @@ def install(env, names):
         code_generator_class = Generator
         standins = names
         standin_checked = staticmethod(check)
-        standin_add = staticmethod(lambda left, right: check(add(left, right)))
+        standin_join = staticmethod(join)
         standin_mul = staticmethod(lambda left, right: check(repeated(left, right)))
         standin_in = staticmethod(contains)
         standin_set = staticmethod(set_attribute)
@@ -663,12 +710,19 @@ def install(env, names):
 
 @contextlib.contextmanager
 def printing(names):
-    """Print `loop` and `caller`, and call macros, as swift-jinja does while a case renders."""
+    """Print `loop` and `caller`, call macros, and read attributes in filters
+    as swift-jinja does while a case renders.
+    """
     loop_repr, macro_repr, macro_call = runtime.LoopContext.__repr__, runtime.Macro.__repr__, runtime.Macro.__call__
     if "loop" in names:
         runtime.LoopContext.__repr__ = _loop_repr
     if "callable" in names:
         runtime.Macro.__repr__ = lambda macro: "[Function]" if macro.name is None else macro_repr(macro)
+    getters = filters.make_attrgetter, filters.make_multi_attrgetter
+    if "undefined" in names:
+        filters.make_attrgetter, filters.make_multi_attrgetter = (
+            lambda environment, *args, _getter=getter, **kwargs: _getter(FilterItems(environment), *args, **kwargs)
+            for getter in getters)
     if "unused-caller" in names:
         def call(macro, *args, **kwargs):
             if not macro.caller and not macro.catch_kwargs and "caller" not in macro.arguments:
@@ -682,3 +736,4 @@ def printing(names):
     finally:
         runtime.LoopContext.__repr__, runtime.Macro.__repr__ = loop_repr, macro_repr
         runtime.Macro.__call__ = macro_call
+        filters.make_attrgetter, filters.make_multi_attrgetter = getters
