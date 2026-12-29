@@ -92,6 +92,10 @@ def diff_fingerprint(jr, sr):
     return (ab(da), ab(db))
 
 
+# The time to look for the cause of one case.  A case that takes longer has no label.
+EXPLAIN_SECONDS = 20
+
+
 class Oracle:
     def __init__(self, log_path=None, swift_bin=oracle.RENDER_BIN):
         self.j, self.s = oracle.make_servers(swift_bin)
@@ -126,7 +130,12 @@ class Oracle:
                 renders[names] = self.j.render({**case, "standins": names})
             return renders[names]
 
+        # A render can take seconds, as for a list that is repeated a billion times.
+        deadline = time.monotonic() + EXPLAIN_SECONDS
+
         def agrees(names):
+            if time.monotonic() > deadline:
+                return False
             result = render(names)
             both = classify(result, sr)
             return both == "match" or both == "d" and known.same_cause(result["error"], sr["error"])
@@ -148,6 +157,8 @@ class Oracle:
                 if rest and agrees(rest):
                     names = rest
             return {**jr, "standins": ([oracle.STANDIN_FOLDING] if folding else []) + list(names)}
+        if time.monotonic() > deadline:
+            return jr
         relaxed = render(every)
         if relaxed.get("ok") or not sr.get("ok") or not sr["output"].startswith(relaxed.get("partial", "")):
             return jr

@@ -181,6 +181,20 @@ class RenderedLabelTests(unittest.TestCase):
         self.assertLabel("{{ x|filesizeformat }}", ("b", "bigint"), {"x": -1e22})
         self.assertLabel("{{ x }}{{ x|abs }}", ("a", "bigint"), {"x": 99999999999999999999})
 
+    def test_errors_with_the_same_cause(self):
+        for template in [
+            "{% if (d|items)[0] %}{{ missing|tojson }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 'a'|truncate(0) }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1() }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1|first }}{% endif %}",
+            "{% if (d|items)[0] %}{{ 1|length }}{% endif %}",
+        ]:
+            self.assertLabel(template, ("b", "generator"), {"d": {"a": 1}})
+
+    def test_the_limit_of_a_repeated_value(self):
+        self.assertLabel("{{ ([1] * 9999999)|length }}", ("b", "limit"))
+        self.assertLabel("{{ ('a' * 300000000)|length }}", ("b", "limit"))
+
     def test_fractions(self):
         context = {"s": "http://a.com"}
         self.assertLabel("{{ s|urlize(50.5) }}", ("b", "fraction"), context)
@@ -231,6 +245,8 @@ class RenderedLabelTests(unittest.TestCase):
             # A wrong error, where Jinja2 also fails with a stand-in.
             ("{{ 1 / 0.5 }}{{ 5[1:] }}", error("Division by zero"), "folding"),
             ("{{ 1 + 1 }}", error("Integer overflow in 1 + 1"), None),
+            ("{% if (d|items)[0] %}{{ 1|first }}{% endif %}", error("Cannot call non-function value"), "generator"),
+            ("{{ [1] * 2 }}", error("Repeating a value 2 times exceeds the limit"), None),
             ("{{ {1: 2} }}", error("Object key can't be an array"), None),
             ("{{ {(1, 2): 1}|length }}", error("Unknown filter: length"), "key-tuple"),
             ("{{ 1 + 1 }}{{ 9223372036854775807 + 1 }}", error("Unexpected value"), "bigint"),

@@ -21,6 +21,7 @@ Each stand-in has a name, so that a case can be rendered with only some of them:
   complex    a power that is a complex number is NaN
   bigint     an integer outside the range of Int is an error, or a float if it comes from the context
   group      a dictionary with exactly the keys `grouper` and `list` unpacks as a groupby group
+  limit      a string or a list that is larger than swift-jinja's limit when it is repeated is an error
   fraction   the urlize filter refuses a float as the limit of a link, also if the link is shorter
 
 An object in swift-jinja has fewer types of keys than a dictionary in Python.
@@ -112,6 +113,16 @@ def checked(value):
     if type(value) is int and not is_int(value):
         raise OverflowError("an integer is outside the range of Int")
     return value
+
+
+def repeated(left, right):
+    """`*` with swift-jinja's limit of 256 MiB, where an item of a list takes 112 bytes."""
+    for value, count in ((left, right), (right, left)):
+        if isinstance(value, (str, list, tuple)) and isinstance(count, int):
+            size = len(value.encode()) if isinstance(value, str) else 112 * len(value)
+            if size * count > 1 << 28:
+                raise MemoryError("a repeated value is too large")
+    return left * right
 
 
 def context(values, names):
@@ -331,8 +342,16 @@ class Generator(CodeGenerator):
             checked(node.value)
         super().visit_Const(node, frame)
 
-    visit_Sub, visit_Mul, visit_FloorDiv, visit_Neg = map(
-        checking, ("visit_Sub", "visit_Mul", "visit_FloorDiv", "visit_Neg"))
+    visit_Sub, visit_FloorDiv, visit_Neg = map(checking, ("visit_Sub", "visit_FloorDiv", "visit_Neg"))
+
+    def visit_Mul(self, node, frame):
+        if "limit" not in self.environment.standins:
+            return checking("visit_Mul")(self, node, frame)
+        self.write("environment.standin_mul(")
+        self.visit(node.left, frame)
+        self.write(", ")
+        self.visit(node.right, frame)
+        self.write(")")
 
     def visit_Tuple(self, node, frame):
         if node.ctx == "load" and "tuple" in self.environment.standins:
@@ -422,6 +441,7 @@ def install(env, names):
         standins = names
         standin_checked = staticmethod(check)
         standin_add = staticmethod(lambda left, right: check(add(left, right)))
+        standin_mul = staticmethod(lambda left, right: check(repeated(left, right)))
         standin_in = staticmethod(contains)
         standin_tuple = Tuple
         standin_pow = staticmethod(lambda left, right: check(power(left, right)))

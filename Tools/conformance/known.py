@@ -50,6 +50,7 @@ STANDINS = {
     "nan": "every NaN is the same value for sameas and `in`",
     "complex": "a power that is a complex number is NaN",
     "bigint": "an integer is outside the range of Int",
+    "limit": "a repeated string or list is larger than swift-jinja's limit",
     "fraction": "a filter refuses a float as a length, or doesn't check a float that it doesn't use",
     "group": "a dictionary with exactly the keys `grouper` and `list` unpacks as a groupby group",
     "key-undefined": "a dictionary leaves out an entry with an undefined key",
@@ -97,11 +98,13 @@ LENIENCIES = [
 ]
 
 # Errors of both engines that have the same cause: (pattern of Jinja2's error, pattern of swift-jinja's error).
-# Jinja2 raises its error with a stand-in.  Any other pair of errors is a difference.
+# Jinja2 raises its error with a stand-in.  Any other pair of errors is a difference,
+# unless the two messages are the same.
 SAME_ERRORS = [
     (r"OverflowError: an integer is outside the range of Int",
      r'JinjaError: runtime\("(Cannot convert \S+ to an integer|Integer overflow in )'
      r"|JinjaError: parser\(\"Integer literal .* is too large"),
+    (r"MemoryError: a repeated value is too large", r'JinjaError: runtime\("Repeating a (string|value) \d+ times'),
     (r"TypeError: a tuple can't be a key", r'JinjaError: runtime\("Object key can\\*\'t be an array'),
     (r"TypeError: an object can't be a key", r'JinjaError: runtime\("Object key can\\*\'t be an object'),
     (r"TypeError: ('\w+' object is not subscriptable|slice indices must be integers)|KeyError: slice\(",
@@ -110,11 +113,18 @@ SAME_ERRORS = [
     (r"TypeError: object of type '\w+' has no len\(\)", r'JinjaError: runtime\("length filter requires'),
     (r"TypeError: '[<>]=?' not supported between instances of",
      r'JinjaError: runtime\("Cannot compare values of different types'),
+    (r"TypeError: '\w+' object is not callable", r'JinjaError: runtime\("Cannot call non-function value'),
+    (r"TypeError: '\w+' object is not iterable", r'JinjaError: runtime\("\w+ filter requires an iterable value'),
+    (r"TypeError: argument of type '\w+' is not iterable", r'JinjaError: runtime\("\\*\'in\\*\' operator requires iterable'),
 ]
 
 
 def same_cause(jinja_error, swift_error):
     """Whether an error of Jinja2 and an error of swift-jinja are known to have the same cause."""
+    # Many messages are Python's own, such as "expected length >= 3, got 0".
+    message = re.fullmatch(r'JinjaError: \w+\("(.*)"\)', swift_error, re.S)
+    if message and re.sub(r"\\(.)", r"\1", message[1]) == jinja_error.partition(": ")[2]:
+        return True
     return any(re.match(jinja, jinja_error) and re.match(swift, swift_error) for jinja, swift in SAME_ERRORS)
 
 
