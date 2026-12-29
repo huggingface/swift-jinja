@@ -7,6 +7,7 @@ A pair of errors that isn't here is a difference that the fuzzer reports.
 TEMPLATES has a template for each error that swift-jinja throws, and test_known.py renders it with both engines.
 The test fails if the Swift sources throw an error without a template,
 so a new error needs a template, and usually a pair.
+Errors of the lexer and the parser don't need one, because they don't depend on the branch that runs.
 """
 
 import re
@@ -54,6 +55,7 @@ SAME_ERRORS = [
     (r"TypeError: argument of type '\w+' is not iterable", r"'in' operator requires iterable"),
     (r"ZeroDivisionError: ", r"Division by zero|Modulo by zero|Zero can't be raised|slice filter requires nonzero|Cannot round "),
     (r"OverflowError: ", r"Cannot round "),
+    (r"OverflowError: \(\d+, ", r"The result of .* is too large"),
 
     # Items, slices, and loops.
     (r"UndefinedError: ", r"Cannot read .* of an undefined value|Slice requires array or string, not undefined"),
@@ -223,6 +225,7 @@ TEMPLATES = r"""
 {{ 1.5 % 0 }}
 {{ 0 ** -1 }}
 {{ 0.0 ** -1 }}
+{{ 10.0 ** 400 }}
 {{ '%.f'.format() }}{{ '{:.}'.format(1.5) }}
 {{ [1]|map('upper', value=1)|list }}
 {{ [1]|select('odd', value=1)|list }}
@@ -233,12 +236,16 @@ TEMPLATES = r"""
 {{ {'a b': 1}|xmlattr }}
 {{ {'a>': 1}|xmlattr }}
 {{ '{:q}'.format(1) }}
+{{ '{:q}'.format(1.5) }}
 {{ '{:s}'.format(1) }}
 {{ '{:d}'.format('a') }}
 {{ '{:+}'.format('a') }}
 {{ '{:=5}'.format('a') }}
 {{ '{:.2d}'.format(1) }}
 {{ '{:zd}'.format(1) }}
+{{ '{:,n}'.format(1) }}
+{{ '{:,n}'.format(1.5) }}
+{{ '{:,x}'.format(1) }}
 {{ '{:+c}'.format(1) }}
 {{ '{:c}'.format(-1) }}
 {{ '{:5x5}'.format(1) }}

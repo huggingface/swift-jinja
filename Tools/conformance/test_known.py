@@ -15,6 +15,36 @@ import known
 import oracle
 
 
+# Swift source text: an interpolation, whose parentheses nest once, a string on one line, and a comment.
+INTERPOLATION = r"\\\((?:[^()]|\([^()]*\))*\)"
+STRING = rf'"(?:[^"\\\n]|{INTERPOLATION}|\\.)*"'
+RAW_STRING = r'(#+)".*?"\2|"""(?:[^\\]|\\.)*?"""'
+COMMENT = r"//[^\n]*|/\*.*?\*/"
+
+
+def thrown_messages(source):
+    """The messages of the runtime errors that Swift source text throws,
+    and the throw statements whose messages this function can't find."""
+    source = re.sub(rf"({RAW_STRING})|({STRING})|{COMMENT}",
+                    lambda match: "RAW_STRING" if match[1] else match[3] or "", source, flags=re.S)
+    # A function that only makes an error from its argument, such as `func error(_ message: String) -> JinjaError`.
+    helper = r"func (\w+)\(_ (\w+): String\) -> JinjaError \{ (?:JinjaError)?\.runtime\(\2\) \}"
+    names = "|".join([r"JinjaError\.runtime", *(match[1] for match in re.finditer(helper, source))])
+    source = re.sub(helper, "", source)
+    messages, unknown = set(), []
+    for match in re.finditer(rf"\bthrow\b\s*|(?<!case )(?:\bJinjaError)?\.runtime\(", source):
+        call = re.compile(rf"(?:{names})\(((?:{STRING}|[^()\"]|\([^()\"]*\))*)\)").match(source, match.end())
+        if not match[0].startswith("throw"):
+            # An error that isn't thrown where it is made, such as `let error = JinjaError.runtime("a")`.
+            if not re.search(r"\bthrow\s*\Z", source[:match.start()]):
+                unknown.append(source[match.start():match.end() + 60])
+        elif call and (strings := [string[0][1:-1] for string in re.finditer(STRING, call[1])]):
+            messages.update(strings)
+        elif not re.compile(r"JinjaError\.(lexer|parser)\(|ControlFlow\.|TemplateException\(|(En|De)codingError\.").match(source, match.end()):
+            unknown.append(source[match.start():match.end() + 60])
+    return messages, unknown
+
+
 class LabelTests(unittest.TestCase):
     """Labels of recorded results."""
 
@@ -40,6 +70,24 @@ class LabelTests(unittest.TestCase):
     def test_crashes_and_timeouts(self):
         for cls in ("crash", "timeout"):
             self.assertEqual(self.label(cls, {"ok": True, "output": ""}, {"ok": False, "error": ""}), cls)
+
+    def test_messages_in_swift_sources(self):
+        messages, unknown = thrown_messages(r'''
+            // throw JinjaError.runtime("a comment")
+            let url = "http://a.com"; throw JinjaError.runtime("a \(b(c)) \"d\"")
+            throw JinjaError.runtime(
+                x == f(0) ? "first" : "second \(x)"  // throw JinjaError.runtime("another comment")
+            )
+            func error(_ message: String) -> JinjaError { .runtime(message) }
+            guard x else { throw error("from a helper") }
+            /* throw JinjaError.runtime("a long comment") */
+            throw JinjaError.parser("not a runtime error")
+        ''')
+        self.assertEqual(messages, {r"a \(b(c)) \"d\"", "first", r"second \(x)", "from a helper"})
+        self.assertEqual(unknown, [])
+        for source in ["throw JinjaError.runtime(message)", "throw makeError()", "let error = JinjaError.runtime(\"a\")",
+                       "return .runtime(\"a\")", 'throw JinjaError.runtime(#"a"#)']:
+            self.assertEqual(len(thrown_messages(source)[1]), 1, source)
 
 
 @unittest.skipUnless(oracle.RENDER_BIN.exists(), "jinja-render is not built")
@@ -227,14 +275,19 @@ class RenderedLabelTests(unittest.TestCase):
                     self.assertTrue(any(errors.same_cause(jinja.get("error", ""), swift["error"]) for jinja in results),
                                     (results, swift))
         # Each message in the Swift sources, whose interpolations can be any text.
-        interpolation = r"\\\((?:[^()]|\([^()]*\))*\)"
-        sources = "".join(path.read_text() for path in (oracle.ROOT / "Sources" / "Jinja").glob("*.swift"))
-        found = set(re.findall(rf'JinjaError\.runtime\(\s*"((?:[^"\\]|{interpolation}|\\.)*)"', sources))
+        found = set()
+        for path in (oracle.ROOT / "Sources" / "Jinja").glob("*.swift"):
+            thrown, unknown = thrown_messages(path.read_text())
+            self.assertEqual(unknown, [], f"thrown_messages in test_known.py can't read the errors in {path.name}")
+            found |= thrown
         self.assertGreater(len(found), 100)
         for message in found - errors.WITHOUT_TEMPLATE:
-            pattern = ".*".join(re.escape(errors.unescaped(part)) for part in re.split(interpolation, message))
+            pattern = ".*".join(re.escape(errors.unescaped(part)) for part in re.split(INTERPOLATION, message))
             self.assertTrue(any(re.search(pattern, text, re.S) for text in messages),
-                            f"errors.py has no template for {message!r}")
+                            f"No template in errors.py gives the error {message!r}. "
+                            "Add a template to TEMPLATES, and a pair to SAME_ERRORS if Jinja2's message is different. "
+                            "If no template can give the error, or Jinja2 renders the template, "
+                            "add the message to WITHOUT_TEMPLATE.")
 
     def test_different_errors_have_different_causes(self):
         for jinja, swift in [
