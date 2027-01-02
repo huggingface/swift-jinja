@@ -828,4 +828,42 @@ struct PropertyMembersTests {
             #expect(message == "format() can't convert a function to a string")
         }
     }
+
+    /// Templates with the results that Jinja2 3.1.6 gives for them; see ``Jinja2Case``.
+    static let numberComponentCases: [Jinja2Case] = [
+        Jinja2Case(
+            template:
+                "{{ (1).real }}|{{ (1).imag }}|{{ (1.5).real }}|{{ (1.5).imag }}|{{ true.real }}|{{ false.imag }}",
+            output: "1|0|1.5|0.0|1|0"
+        ),
+        Jinja2Case(
+            template: "{{ 1.real }}|{{ 1.0.real }}|{{ 0x10.real }}|{{ 0x10.imag }}|{{ (-3).real }}",
+            output: "1|1.0|16|0|-3"
+        ),
+        Jinja2Case(
+            template:
+                "{{ (1)['real'] }}|{{ (1.5)['imag'] }}|{{ true['real'] }}|{{ (1)|attr('real') }}|{{ (1.5)|attr('imag') }}",
+            output: "1|0.0|1|1|0.0"
+        ),
+        Jinja2Case(
+            template:
+                "{{ [1, 2, 3]|map(attribute='real')|list }}|{{ [1.5, 2.0]|map(attribute='imag')|list }}|{{ [true, false]|map(attribute='real')|list }}",
+            output: "[1, 2, 3]|[0.0, 0.0]|[1, 0]"
+        ),
+        Jinja2Case(
+            template:
+                "{{ [1, 2, 3]|sum(attribute='real') }}|{{ [1, 2]|unique(attribute='real')|list }}|{{ [1, 2, 3]|selectattr('real', 'odd')|list }}",
+            output: "6|[1, 2]|[1, 3]"
+        ),
+        Jinja2Case(
+            template:
+                "{{ (1).real.real }}|{{ (1.5).real.imag }}|{{ (1).Real is undefined }}|{{ none.real is undefined }}",
+            output: "1|0.0|True|True"
+        ),
+    ]
+
+    @Test("Numbers have real and imag, as in Jinja2", arguments: numberComponentCases)
+    func numberComponents(_ c: Jinja2Case) throws {
+        try c.check()
+    }
 }
