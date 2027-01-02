@@ -979,6 +979,10 @@ enum Interpreter {
             guard let position, position < scalars.endIndex else { return .undefined }
             return .string(String(scalars[position]))
 
+        case (.int, .string(let name)), (.double, .string(let name)), (.boolean, .string(let name)):
+            // As in Jinja2, `n['real']` is `n.real`.
+            return try PropertyMembers.evaluate(object, name)
+
         default:
             return .undefined
         }

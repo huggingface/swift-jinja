@@ -22,8 +22,33 @@ enum PropertyMembers {
                 return namespace.attributes[.string(propertyName)] ?? .undefined
             }
             return try evaluateObjectProperty(obj, propertyName)
+        case let .int(value):
+            return integerComponent(value, propertyName)
+        case let .double(value):
+            return floatComponent(value, propertyName)
+        case let .boolean(value):
+            // Python's `bool` is a subclass of `int`, so `True.real` is `1`.
+            return integerComponent(value ? 1 : 0, propertyName)
         default:
             return .undefined
+        }
+    }
+
+    /// Python's `int.real` and `int.imag`.
+    private static func integerComponent(_ value: Int, _ name: String) -> Value {
+        switch name {
+        case "real": return .int(value)
+        case "imag": return .int(0)
+        default: return .undefined
+        }
+    }
+
+    /// Python's `float.real` and `float.imag`.
+    private static func floatComponent(_ value: Double, _ name: String) -> Value {
+        switch name {
+        case "real": return .double(value)
+        case "imag": return .double(0)
+        default: return .undefined
         }
     }
 

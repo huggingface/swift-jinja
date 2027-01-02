@@ -44,7 +44,6 @@
     {"id": "chat.Qwen/Qwen3-Coder-Next.multimodal_list_content", "cause": "strict-undefined", "class": "c", "swift": {"ok": true, "output": "<|im_start|>user\n[{'type': 'text', 'text': 'Describe this.'}]<|im_end|>\n<|im_start|>assistant\n"}},
     {"id": "chat.TinyLlama/TinyLlama-1.1B-Chat-v1.0.multimodal_list_content", "cause": "strict-undefined", "class": "c", "swift": {"ok": true, "output": "<|user|>\n[{'type': 'text', 'text': 'Describe this.'}]</s>\n<|assistant|>\n"}},
     {"id": "literal.int.big", "cause": "bigint", "class": "b", "swift": {"ok": false, "error": "JinjaError: parser(\"Integer literal \\'12345678901234567890\\' is too large.\")"}},
-    {"id": "literal.int.attr_after_hex", "cause": "numlit", "class": "a", "swift": {"ok": true, "output": ""}},
     {"id": "literal.kw.null", "cause": "parser-names", "class": "a", "swift": {"ok": true, "output": "None"}},
     {"id": "literal.kw.null_is_none", "cause": "parser-names", "class": "a", "swift": {"ok": true, "output": "True"}},
     {"id": "literal.dot.true", "cause": "parser-names", "class": "b", "swift": {"ok": false, "error": "JinjaError: parser(\"Expected identifier or integer after \\'.\\' but found boolean.\")"}},
